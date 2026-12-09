@@ -18,6 +18,7 @@
 from __future__ import annotations
 
 import errno
+import hashlib
 from dataclasses import dataclass, field
 from enum import Enum
 
@@ -47,6 +48,9 @@ class _Active:
     deadline: float  # ASKING: 사용자 답 마감, RECEIVING: 무응답 정리 시각
     expected: int = 0  # 다음에 기다리는 조각 번호
     accept_frame: bytes = b""
+    # Stop-and-Wait라 조각이 항상 순서대로 쓰이므로 받으면서 해시를 이어 계산한다.
+    # END에서 .part 전체를 다시 읽으면 큰 파일은 몇 초가 걸려 A가 재전송 끝에 포기한다.
+    hasher: "hashlib._Hash" = field(default_factory=hashlib.sha256)
 
 
 @dataclass
@@ -127,6 +131,19 @@ class Receiver:
         a.accept_frame = self._frame(MsgType.ACCEPT, a.session_id)
         return [Send(a.src, a.accept_frame)]
 
+    def cancel(self, now: float) -> list[Action]:
+        """사용자가 취소 (예: Ctrl+C). 받는 중이면 CANCEL을 한 번 보내고 .part를 지운다.
+
+        묻는 중이면 거절(REJECT 0x01)로 처리한다.
+        """
+        a = self.active
+        if not a:
+            return []
+        if a.phase is Phase.ASKING:
+            return self._reject_active(Reason.USER, "사용자가 취소함", now)
+        cancel = Send(a.src, self._frame(MsgType.CANCEL, a.session_id, body=encode_reason(Reason.USER)))
+        return [cancel, *self._fail_active(Reason.USER, "사용자가 취소함", now, remember=False)]
+
     # ----- 새 OFFER -----
 
     def _on_new_offer(self, src: bytes, session_id: int, body: bytes, now: float) -> list[Action]:
@@ -178,6 +195,7 @@ class Receiver:
             reason = _os_reason(e)
             cancel = Send(src, self._frame(MsgType.CANCEL, a.session_id, body=encode_reason(reason)))
             return [cancel, *self._fail_active(reason, f"조각을 쓸 수 없음: {e}", now, remember=False)]
+        a.hasher.update(body)
         a.expected += 1
         return [ack]
 
@@ -185,7 +203,7 @@ class Receiver:
         count = a.offer.chunk_count
         if seq != count or a.expected != count:  # 6장 규칙 9
             return self._fail_active(Reason.OTHER, f"조각 수 불일치: END {seq}, 받은 수 {a.expected}", now)
-        if self.store.part_sha256(a.name) != a.offer.sha256:
+        if a.hasher.digest() != a.offer.sha256:
             return self._fail_active(Reason.HASH_MISMATCH, "해시 불일치", now)
         saved = self.store.commit(a.name)
         frame = self._frame(MsgType.END_ACK, a.session_id, body=encode_reason(Reason.OK))

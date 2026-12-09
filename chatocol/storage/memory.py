@@ -36,9 +36,6 @@ class MemoryStore:
         self.writes += 1
         self.parts[name][1][index] = bytes(data)
 
-    def part_sha256(self, name: str) -> bytes:
-        return hashlib.sha256(self._joined(name)).digest()
-
     def commit(self, name: str) -> str:
         final, n = name, 1
         while final in self.saved:

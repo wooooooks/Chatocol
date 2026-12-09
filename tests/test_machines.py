@@ -207,6 +207,33 @@ class ReceiverRules(unittest.TestCase):
         self.r.answer(SID, True, 3.0)
         self.assertEqual(self.r.next_timeout(), 13.0)
 
+    def test_user_cancel_while_receiving(self):
+        self.offer()
+        self.r.answer(SID, True, 1.0)
+        self.r.handle_frame(A, frame(MsgType.DATA, seq=0, body=CONTENT[:1400]), 1.1)
+        actions = self.r.cancel(1.2)
+        self.assertEqual(sent(actions), [(MsgType.CANCEL, 0, Reason.USER)])
+        self.assertFalse(actions[-1].ok)
+        self.assertEqual(self.store.parts, {})
+        self.assertIsNone(self.r.active)
+
+    def test_user_cancel_while_asking_is_reject(self):
+        self.offer()
+        self.assertEqual(sent(self.r.cancel(0.5)), [(MsgType.REJECT, 0, Reason.USER)])
+
+    def test_cancel_when_idle_does_nothing(self):
+        self.assertEqual(self.r.cancel(0.0), [])
+
+    def test_hash_computed_while_receiving(self):
+        """END에서 .part를 다시 읽지 않는다 (큰 파일에서 A가 포기하지 않게)."""
+        self.offer()
+        self.r.answer(SID, True, 1.0)
+        self.r.handle_frame(A, frame(MsgType.DATA, seq=0, body=CONTENT[:1400]), 1.1)
+        self.r.handle_frame(A, frame(MsgType.DATA, seq=0, body=b"x" * 1400), 1.15)  # 중복은 해시에 안 섞임
+        self.r.handle_frame(A, frame(MsgType.DATA, seq=1, body=CONTENT[1400:]), 1.2)
+        self.assertFalse(hasattr(self.store, "part_sha256"))
+        self.assertTrue(self.r.handle_frame(A, frame(MsgType.END, seq=2), 1.3)[-1].ok)
+
 
 if __name__ == "__main__":
     unittest.main()

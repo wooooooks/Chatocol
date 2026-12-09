@@ -44,9 +44,6 @@ class FileStore(Protocol):
     def write_chunk(self, name: str, index: int, data: bytes) -> None:
         """index * chunk_size(open_part에서 받은 값) 위치에 data를 쓴다."""
 
-    def part_sha256(self, name: str) -> bytes:
-        """'name.part'의 SHA-256 해시(32B). OFFER의 해시와 비교한다."""
-
     def commit(self, name: str) -> str:
         """.part를 최종 이름으로 바꾸고 실제 저장된 이름을 반환한다.
 
