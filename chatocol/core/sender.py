@@ -69,6 +69,11 @@ class Sender:
         self._retry_at = 0.0
         self._accept_deadline = 0.0
 
+    @property
+    def acked_chunks(self) -> int:
+        """상대가 받았다고 확인한 조각 수 (진행률 표시용)."""
+        return self._index
+
     # ----- 사건 -----
 
     def start(self, now: float) -> list[Action]:

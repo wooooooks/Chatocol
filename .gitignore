@@ -10,3 +10,6 @@ __pycache__/
 *.key
 *.pem
 *.pub
+
+# 받은 파일 (chatocol recv 기본 저장 폴더)
+received/
