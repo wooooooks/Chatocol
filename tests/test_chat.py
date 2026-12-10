@@ -4,6 +4,7 @@ import unittest
 from unittest import mock
 
 from chatocol.core.crypto import Identity
+from chatocol.core.discovery import hello
 from chatocol.core.header import MsgType, decode
 from chatocol.storage.disk import DiskStore
 from chatocol.storage.memory import MemoryPeers, MemoryStore
@@ -122,6 +123,44 @@ class ChatTest(unittest.TestCase):
             p.a.step(0)
             p.now += 0.05
         self.assertTrue(any("전달 실패" in x for x in p.shown[0]))
+
+    def test_typing_during_a_question_does_not_answer_it(self):
+        p = Pair(trusted=False)
+        p.a.type("hello")
+        p.run(1)
+        p.a.type("y")
+        p.run(1)
+        p.b.type("잠깐만")  # 질문이 떠 있는데 평소처럼 글을 침
+        self.assertEqual(len(p.b.questions), 1)  # 거절되지 않았다
+        self.assertEqual([t for _, t in p.b.outbox], ["잠깐만"])
+        p.b.type("ㅛ")  # 한글 자판의 y
+        p.run(2)
+        self.assertEqual(len(p.texts(1)), 1)
+
+    def test_unanswered_question_disappears(self):
+        p = Pair(trusted=False)
+        p.a.type("hello")
+        p.run(1)
+        p.a.type("y")
+        p.run(1)
+        self.assertEqual(len(p.b.questions), 1)
+        p.run(70)
+        self.assertEqual(len(p.b.questions), 0)
+        self.assertTrue(any("시간이 지났" in x for x in p.shown[1]))
+
+    def test_peer_that_joins_later_is_connected_with_its_name(self):
+        p = Pair()
+        p.a.target = None
+        p.b.transport.send(A, hello(123))  # B가 켜지면서 상대를 찾음
+        p.run(2)
+        self.assertEqual(p.a.target, B)
+        self.assertEqual(p.a.name_of(B), "B")
+
+    def test_sender_sees_delivery_mark(self):
+        p = Pair()
+        p.a.type("hello")
+        p.run()
+        self.assertTrue(any("전달됨" in x for x in p.shown[0]))
 
     def test_control_characters_are_neutralised(self):
         p = Pair()

@@ -16,7 +16,7 @@ from .discovery import hello_ack
 from .header import FLAG_ENCRYPTED, DiscardFrame, Header, MsgType, Reason, decode, encode
 from .messages import decode_reason, encode_reason
 from .ports import PeerStore
-from .receiver import Receiver
+from .receiver import Phase, Receiver
 from .sender import Sender
 
 KEY_INTERVAL = 1.0
@@ -212,6 +212,14 @@ class SecureReceiver:
     @property
     def active(self):
         return self.inner.active
+
+    def is_waiting(self, session_id: int) -> bool:
+        """이 세션이 아직 사용자의 답을 기다리는가 (화면이 지난 질문을 지울 때 쓴다)."""
+        s = self._sessions.get(session_id)
+        if s and s.waiting_text and not s.closing:
+            return True
+        a = self.inner.active
+        return bool(a and a.session_id == session_id and a.phase is Phase.ASKING)
 
     # ----- 사건 -----
 

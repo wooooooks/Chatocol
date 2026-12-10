@@ -16,7 +16,8 @@ from typing import Callable, Optional
 
 from chatocol.core.actions import Action, AskTrust, AskUser, Finished, GotText, Log, Send
 from chatocol.core.crypto import Identity
-from chatocol.core.header import DiscardFrame, decode
+from chatocol.core.discovery import hello, read_hello_ack
+from chatocol.core.header import DiscardFrame, MsgType, decode
 from chatocol.core.ports import FileStore, PeerStore, Transport
 from chatocol.core.receiver import Receiver
 from chatocol.core.secure import SecureReceiver, SecureSender
@@ -24,6 +25,12 @@ from chatocol.core.text import MAX_TEXT_BYTES, TextSender
 
 from .cli import YES, _print_safety, mac_text, reason_text, size_text
 from .runner import find_peers
+
+# 한글 자판 상태에서 y, n을 누르면 ㅛ, ㅜ가 된다
+CHAT_YES = YES | {"ㅛ"}
+CHAT_NO = {"n", "no", "ㅜ", "ㄴㄴ", "아니", "아니오"}
+NAME_RETRY = 1.0
+NAME_TRIES = 10
 
 
 class Chat:
@@ -44,6 +51,9 @@ class Chat:
         self.sending: Optional[SecureSender] = None
         self.sending_text = ""
         self.questions: deque[tuple[str, object]] = deque()  # ("in"|"out", AskUser/AskTrust)
+        # 이름을 아직 모르는 상대 → [남은 횟수, 다음에 물어볼 시각]
+        self._asking_name: dict[bytes, list] = {}
+        self._name_session = secrets.randbits(32)
 
     def name_of(self, mac: bytes) -> str:
         return self.names.get(mac) or mac_text(mac)[-5:]
@@ -52,10 +62,15 @@ class Chat:
 
     def type(self, line: str) -> None:
         """사용자가 한 줄을 입력함."""
-        if self.questions:
-            self._answer(line.strip().lower() in YES)
-            return
         command = line.strip()
+        if self.questions:
+            word = command.lower()
+            if word in CHAT_YES or word in CHAT_NO:
+                self._answer(word in CHAT_YES)
+                return
+            if not command:
+                return
+            self.show("(위 질문에는 y 또는 n 으로 답해 주세요. 방금 친 글은 메시지로 보냅니다)")
         if command == "/찾기" or command == "/who":
             self.search()
         elif command.startswith("/") and command[1:].isdigit():
@@ -108,10 +123,12 @@ class Chat:
             self.sending = SecureSender(TextSender(text, dst, secrets.randbits(32)), self.identity, self.peers)
             self._apply(self.sending.start(now))
 
+        self._ask_names(now)
         got = self.transport.recv(wait)
         now = self.clock()
         if got:
             src, payload = got
+            self._notice(src, payload)
             if self.sending and self._for_sender(src, payload):
                 self._apply(self.sending.handle_frame(src, payload, now), from_sender=True)
             else:
@@ -123,10 +140,51 @@ class Chat:
                     self._apply(machine.handle_timeout(now), from_sender=from_sender)
         if self.sending and self.sending.result is not None:
             result = self.sending.result
-            if not result.ok:
+            if result.ok:
+                self.show("  ✓ 전달됨")
+            else:
                 self.show(f"  (전달 실패: {result.detail}) {self.sending_text}")
             self.questions = deque(q for q in self.questions if q[0] != "out")
             self.sending = None
+        self._drop_old_questions()
+
+    def _drop_old_questions(self) -> None:
+        """시간이 지나 끝난 질문은 지운다 (남아 있으면 다음에 친 y를 가져간다)."""
+        alive = deque(
+            q for q in self.questions if q[0] == "out" or self.receiver.is_waiting(q[1].session_id)
+        )
+        if len(alive) != len(self.questions):
+            self.questions = alive
+            self.show("(답하는 시간이 지났습니다)")
+
+    def _notice(self, src: bytes, payload: bytes) -> None:
+        """상대 찾기 메시지를 보고, 나중에 켠 상대와도 바로 이어지게 한다."""
+        try:
+            h, _ = decode(payload)
+        except DiscardFrame:
+            return
+        if h.msg_type is MsgType.HELLO and self.target is None:
+            self.target = src
+            self.show(f"→ 상대가 들어왔습니다. 이제 {self.name_of(src)} 에게 보냅니다.")
+            self._want_name(src)
+        name = read_hello_ack(payload, self._name_session)
+        if name is not None and self._asking_name.pop(src, None):
+            self.names[src] = name
+            self.show(f"({mac_text(src)[-5:]} 의 이름: {name})")
+
+    def _want_name(self, mac: bytes) -> None:
+        if mac not in self.names:
+            self._asking_name.setdefault(mac, [NAME_TRIES, 0.0])
+
+    def _ask_names(self, now: float) -> None:
+        # 상대가 아직 찾기 중이면 놓칠 수 있어서 몇 번 묻는다
+        for mac, state in list(self._asking_name.items()):
+            if now >= state[1]:
+                self.transport.send(mac, hello(self._name_session))
+                state[0] -= 1
+                state[1] = now + NAME_RETRY
+                if state[0] <= 0:
+                    del self._asking_name[mac]
 
     def _for_sender(self, src: bytes, payload: bytes) -> bool:
         assert self.sending is not None
@@ -144,7 +202,8 @@ class Chat:
                 if self.target is None:
                     self.target = act.src
                     self.show(f"→ 이제 {self.name_of(act.src)} 에게 답장합니다.")
-                self.show(f"{self.name_of(act.src)}: {printable(act.text)}")
+                self._want_name(act.src)
+                self.show(f"[{time.strftime('%H:%M')}] {self.name_of(act.src)}: {printable(act.text)}")
             elif isinstance(act, AskTrust):
                 side = "out" if self.sending and act.session_id == self.sending.inner.session_id else "in"
                 self.questions.append((side, act))
