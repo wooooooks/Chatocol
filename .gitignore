@@ -17,3 +17,7 @@ received/
 # exe 만들 때 생기는 것
 build/
 dist/
+
+# 내 PC에만 두는 문서
+명세서.md
+이어하기.md
