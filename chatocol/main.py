@@ -7,7 +7,8 @@
   python -m chatocol list
   python -m chatocol recv [--dir received] [--once] [--yes] [--name 이름]
   python -m chatocol send <파일>                 # 상대를 자동으로 찾아 고른다
-  python -m chatocol chat                        # 채팅 (양쪽 PC에서 켠다)
+  python -m chatocol app                         # 메신저 창 (양쪽 PC에서 켠다. messenger.bat)
+  python -m chatocol chat                        # 까만 창 채팅
   (--mac <내 MAC>, --to <상대 MAC> 으로 직접 지정할 수도 있다)
   윈도우: receive.bat 더블클릭 = 받기, send.bat 위에 파일 끌어다 놓기 = 보내기
   python -m chatocol view [--mac <내 MAC>]      # 관찰창 (주고받는 프레임 보기)
@@ -45,6 +46,11 @@ def main(argv: list[str] | None = None) -> int:
     c.add_argument("--mac", help="이 PC 어댑터 MAC (생략하면 기본 어댑터)")
     c.add_argument("--name", default=platform.node(), help="상대에게 보일 이름 (기본: 컴퓨터 이름)")
     c.add_argument("--dir", default="received", help="받은 파일 저장 폴더")
+
+    g = sub.add_parser("app", help="메신저 창")
+    g.add_argument("--mac", help="이 PC 어댑터 MAC (생략하면 기본 어댑터)")
+    g.add_argument("--name", default=platform.node(), help="상대에게 보일 이름 (기본: 컴퓨터 이름)")
+    g.add_argument("--dir", default="received", help="받은 파일 저장 폴더")
 
     v = sub.add_parser("view", help="관찰창: 주고받는 프레임 보기")
     v.add_argument("--mac", help="이 PC 어댑터 MAC (생략하면 기본 어댑터)")
@@ -87,6 +93,10 @@ def main(argv: list[str] | None = None) -> int:
         transport = NpcapTransport(args.mac or default_mac())
     except (RuntimeError, ValueError, OSError) as e:
         print(f"[오류] {e}")
+        if args.cmd == "app":
+            from chatocol.ui.window import show_error
+
+            show_error(str(e))
         return 2
 
     try:
@@ -98,6 +108,19 @@ def main(argv: list[str] | None = None) -> int:
                 store.close()
         store = DiskStore(args.dir)
         try:
+            if args.cmd == "app":
+                import queue
+
+                from chatocol.ui.window import WindowChat, run_window
+
+                chat = WindowChat(transport, store, args.dir, identity, keys, args.name, events=queue.Queue())
+                try:
+                    from chatocol.ui.web import run_web
+                except ImportError:  # pywebview가 없으면 단순한 창으로
+                    return run_window(chat, args.name)
+                from chatocol.storage.settings import Settings
+
+                return run_web(chat, args.name, Settings())
             if args.cmd == "chat":
                 from chatocol.ui.chat import Chat, run_chat
 

@@ -1,4 +1,6 @@
 """채팅(명세서 11장): 두 사람의 채팅 루프를 로컬 연결로 번갈아 돌린다."""
+import os
+import re
 import tempfile
 import unittest
 from unittest import mock
@@ -46,7 +48,8 @@ class Pair:
             self.now += 0.05
 
     def texts(self, who):
-        return [line for line in self.shown[who] if ": " in line and not line.startswith("(")]
+        # 받은 글은 "[시각] 이름: 글" 형태다 (안내줄은 제외)
+        return [line for line in self.shown[who] if re.match(r"\[\d\d:\d\d\] ", line)]
 
 
 def drop_once(msg_type):
@@ -161,6 +164,30 @@ class ChatTest(unittest.TestCase):
         p.a.type("hello")
         p.run()
         self.assertTrue(any("전달됨" in x for x in p.shown[0]))
+
+    def test_file_and_text_go_together(self):
+        p = Pair()
+        with tempfile.TemporaryDirectory() as tmp:
+            path = os.path.join(tmp, "사진.bin")
+            content = os.urandom(200_000)
+            with open(path, "wb") as f:
+                f.write(content)
+            p.a.store = DiskStore()
+            self.assertTrue(p.a.send_file(path))
+            p.run(1)
+            p.a.type("파일 보냈어")  # 수락을 기다리는 동안에도 글은 간다
+            p.run(1)
+            self.assertEqual(len(p.texts(1)), 1)
+            self.assertEqual(len(p.b.questions), 1)
+            p.b.type("y")
+            p.run(30)  # 한 바퀴에 프레임 하나씩 처리하는 가상 시계
+            p.a.store.close()
+        self.assertEqual(p.b.store.saved, {"사진.bin": content})
+        self.assertTrue(any("파일 전달됨" in x for x in p.shown[0]))
+
+    def test_missing_file_is_reported(self):
+        p = Pair()
+        self.assertFalse(p.a.send_file("no-such-file"))
 
     def test_control_characters_are_neutralised(self):
         p = Pair()

@@ -1,6 +1,7 @@
-"""까만 창에서 하는 채팅 (메신저 1단계).
+"""채팅. 대화를 처리하는 Chat 클래스와, 까만 창 화면(run_chat).
 
-한 루프가 받기(SecureReceiver)와 보내기(글 한 건씩)를 같이 돌린다.
+한 루프가 받기(SecureReceiver)와 보내기(글 한 건, 파일 한 건)를 같이 돌린다.
+창 화면(window.py)은 on_... 메서드를 바꿔 끼워서 같은 Chat을 쓴다.
 운반 계층·저장소·키는 main.py가 만들어 넘겨준다.
 """
 from __future__ import annotations
@@ -17,10 +18,12 @@ from typing import Callable, Optional
 from chatocol.core.actions import Action, AskTrust, AskUser, Finished, GotText, Log, Send
 from chatocol.core.crypto import Identity
 from chatocol.core.discovery import hello, read_hello_ack
+from chatocol.core.filename import BadName, clean_name
 from chatocol.core.header import DiscardFrame, MsgType, decode
 from chatocol.core.ports import FileStore, PeerStore, Transport
 from chatocol.core.receiver import Receiver
 from chatocol.core.secure import SecureReceiver, SecureSender
+from chatocol.core.sender import Sender
 from chatocol.core.text import MAX_TEXT_BYTES, TextSender
 
 from .cli import YES, _print_safety, mac_text, reason_text, size_text
@@ -38,7 +41,7 @@ class Chat:
         self, transport: Transport, store: FileStore, recv_dir: str, identity: Identity, peers: PeerStore,
         name: str, *, show: Callable[[str], None] = print, clock: Callable[[], float] = time.monotonic,
     ) -> None:
-        self.transport, self.recv_dir = transport, recv_dir
+        self.transport, self.store, self.recv_dir = transport, store, recv_dir
         self.identity, self.peers = identity, peers
         self.show, self.clock = show, clock
         self.receiver = SecureReceiver(
@@ -50,6 +53,9 @@ class Chat:
         self.outbox: deque[tuple[bytes, str]] = deque()  # 보낼 (상대, 글)
         self.sending: Optional[SecureSender] = None
         self.sending_text = ""
+        self.file_outbox: deque[tuple[bytes, str]] = deque()  # 보낼 (상대, 파일 경로)
+        self.file_sending: Optional[SecureSender] = None
+        self.file_name = ""
         self.questions: deque[tuple[str, object]] = deque()  # ("in"|"out", AskUser/AskTrust)
         # 이름을 아직 모르는 상대 → [남은 횟수, 다음에 물어볼 시각]
         self._asking_name: dict[bytes, list] = {}
@@ -73,18 +79,44 @@ class Chat:
             self.show("(위 질문에는 y 또는 n 으로 답해 주세요. 방금 친 글은 메시지로 보냅니다)")
         if command == "/찾기" or command == "/who":
             self.search()
+        elif command.startswith("/파일 "):
+            self.send_file(command[4:].strip().strip('"'))
         elif command.startswith("/") and command[1:].isdigit():
             self._pick(int(command[1:]))
         elif command:
-            if len(line.encode("utf-8")) > MAX_TEXT_BYTES:
-                self.show("(글이 너무 깁니다. 나눠서 보내 주세요)")
-                return
-            if self.target is None:
-                self.search()
-            if self.target is None:
-                self.show("(보낼 상대가 없습니다. 상대가 채팅을 켠 뒤 /찾기)")
-                return
-            self.outbox.append((self.target, line.rstrip("\r\n")))
+            self.send_text(line.rstrip("\r\n"))
+
+    def send_text(self, text: str) -> bool:
+        """지금 상대에게 보낼 글을 줄에 세운다. 세웠으면 True."""
+        if len(text.encode("utf-8")) > MAX_TEXT_BYTES:
+            self.show("(글이 너무 깁니다. 나눠서 보내 주세요)")
+            return False
+        if not self._need_target():
+            return False
+        self.outbox.append((self.target, text))
+        return True
+
+    def send_file(self, path: str) -> bool:
+        if not os.path.isfile(path):
+            self.show(f"(파일이 없습니다: {path})")
+            return False
+        try:
+            clean_name(os.path.basename(path))
+        except BadName as e:
+            self.show(f"(상대가 받을 수 없는 이름입니다: {e})")
+            return False
+        if not self._need_target():
+            return False
+        self.file_outbox.append((self.target, path))
+        self.show(f"(파일 보내기: {os.path.basename(path)} - 상대가 수락하면 시작합니다)")
+        return True
+
+    def _need_target(self) -> bool:
+        if self.target is None:
+            self.search()
+        if self.target is None:
+            self.show("(보낼 상대가 없습니다. 상대가 채팅을 켠 뒤 다시 해 주세요)")
+        return self.target is not None
 
     def search(self) -> None:
         self.show("(상대를 찾는 중...)")
@@ -108,45 +140,88 @@ class Chat:
     def _answer(self, yes: bool) -> None:
         side, ask = self.questions.popleft()
         if side == "out":
-            if self.sending:
-                self._apply(self.sending.answer_trust(yes, self.clock()))
+            for sender in self._senders():
+                if sender.inner.session_id == ask.session_id:
+                    self._apply(sender.answer_trust(yes, self.clock()), from_sender=True)
         else:
             self._apply(self.receiver.answer(ask.session_id, yes, self.clock()))
 
     # ----- 한 바퀴 -----
 
-    def step(self, wait: float = 0.05) -> None:
-        now = self.clock()
+    def _senders(self) -> list[SecureSender]:
+        return [s for s in (self.sending, self.file_sending) if s is not None]
+
+    def _start_next(self, now: float) -> None:
         if self.sending is None and self.outbox:
             dst, text = self.outbox.popleft()
             self.sending_text = text
             self.sending = SecureSender(TextSender(text, dst, secrets.randbits(32)), self.identity, self.peers)
-            self._apply(self.sending.start(now))
+            self._apply(self.sending.start(now), from_sender=True)
+        if self.file_sending is None and self.file_outbox:
+            dst, path = self.file_outbox.popleft()
+            self.file_name = os.path.basename(path)
+            try:
+                plain = Sender(self.store, path, self.file_name, dst, secrets.randbits(32),
+                               self.transport.max_payload)
+            except OSError as e:
+                self.on_file_sent(self.file_name, False, f"파일을 읽을 수 없음: {e}")
+                return
+            self.file_sending = SecureSender(plain, self.identity, self.peers)
+            self._apply(self.file_sending.start(now), from_sender=True)
 
+    def step(self, wait: float = 0.05) -> None:
+        now = self.clock()
+        self._start_next(now)
         self._ask_names(now)
         got = self.transport.recv(wait)
         now = self.clock()
         if got:
             src, payload = got
             self._notice(src, payload)
-            if self.sending and self._for_sender(src, payload):
-                self._apply(self.sending.handle_frame(src, payload, now), from_sender=True)
+            sender = next((s for s in self._senders() if self._for_sender(s, src, payload)), None)
+            if sender:
+                self._apply(sender.handle_frame(src, payload, now), from_sender=True)
             else:
                 self._apply(self.receiver.handle_frame(src, payload, now))
-        for machine, from_sender in ((self.sending, True), (self.receiver, False)):
-            if machine is not None:
-                deadline = machine.next_timeout()
-                if deadline is not None and now >= deadline:
-                    self._apply(machine.handle_timeout(now), from_sender=from_sender)
-        if self.sending and self.sending.result is not None:
-            result = self.sending.result
-            if result.ok:
-                self.show("  ✓ 전달됨")
-            else:
-                self.show(f"  (전달 실패: {result.detail}) {self.sending_text}")
-            self.questions = deque(q for q in self.questions if q[0] != "out")
-            self.sending = None
+        for machine in (*self._senders(), self.receiver):
+            deadline = machine.next_timeout()
+            if deadline is not None and now >= deadline:
+                self._apply(machine.handle_timeout(now), from_sender=machine is not self.receiver)
+        self._finish_sends()
         self._drop_old_questions()
+
+    def _finish_sends(self) -> None:
+        done = [s.inner.session_id for s in self._senders() if s.result is not None]
+        if self.sending and self.sending.result is not None:
+            result, self.sending = self.sending.result, None
+            self.on_text_sent(self.sending_text, result.ok, result.detail)
+        if self.file_sending and self.file_sending.result is not None:
+            result, self.file_sending = self.file_sending.result, None
+            detail = result.detail if result.ok else f"{result.detail} - {reason_text(result.reason)}"
+            self.on_file_sent(self.file_name, result.ok, detail)
+        if done:
+            self.questions = deque(q for q in self.questions if q[1].session_id not in done)
+
+    # ----- 화면에 알리기 (창 화면은 이 메서드들을 바꿔 끼운다) -----
+
+    def on_text(self, src: bytes, text: str) -> None:
+        self.show(f"[{time.strftime('%H:%M')}] {self.name_of(src)}: {text}")
+
+    def on_text_sent(self, text: str, ok: bool, detail: str) -> None:
+        self.show("  ✓ 전달됨" if ok else f"  (전달 실패: {detail}) {text}")
+
+    def on_file_sent(self, name: str, ok: bool, detail: str) -> None:
+        self.show(f"(파일 전달됨: {name})" if ok else f"(파일 전달 실패: {name} - {detail})")
+
+    def on_question(self, act) -> None:
+        if isinstance(act, AskUser):
+            self.show(f"{self.name_of(act.src)} 님이 파일을 보냅니다: {act.name} ({size_text(act.file_size)})")
+            if act.safety:
+                _print_safety(act.safety, act.key_changed)
+            self.show("받을까요? [y/N]")
+        else:
+            _print_safety(act.safety, act.key_changed)
+            self.show("번호가 같나요? [y/N]")
 
     def _drop_old_questions(self) -> None:
         """시간이 지나 끝난 질문은 지운다 (남아 있으면 다음에 친 y를 가져간다)."""
@@ -186,13 +261,12 @@ class Chat:
                 if state[0] <= 0:
                     del self._asking_name[mac]
 
-    def _for_sender(self, src: bytes, payload: bytes) -> bool:
-        assert self.sending is not None
+    def _for_sender(self, sender: SecureSender, src: bytes, payload: bytes) -> bool:
         try:
             session_id = decode(payload)[0].session_id
         except DiscardFrame:
             return False
-        return src == self.sending.inner.dst and session_id == self.sending.inner.session_id
+        return src == sender.inner.dst and session_id == sender.inner.session_id
 
     def _apply(self, actions: list[Action], from_sender: bool = False) -> None:
         for act in actions:
@@ -203,18 +277,14 @@ class Chat:
                     self.target = act.src
                     self.show(f"→ 이제 {self.name_of(act.src)} 에게 답장합니다.")
                 self._want_name(act.src)
-                self.show(f"[{time.strftime('%H:%M')}] {self.name_of(act.src)}: {printable(act.text)}")
+                self.on_text(act.src, printable(act.text))
             elif isinstance(act, AskTrust):
-                side = "out" if self.sending and act.session_id == self.sending.inner.session_id else "in"
+                side = "out" if from_sender else "in"
                 self.questions.append((side, act))
-                _print_safety(act.safety, act.key_changed)
-                self.show("번호가 같나요? [y/N]")
+                self.on_question(act)
             elif isinstance(act, AskUser):
                 self.questions.append(("in", act))
-                self.show(f"{self.name_of(act.src)} 님이 파일을 보냅니다: {act.name} ({size_text(act.file_size)})")
-                if act.safety:
-                    _print_safety(act.safety, act.key_changed)
-                self.show("받을까요? [y/N]")
+                self.on_question(act)
             elif isinstance(act, Finished) and not from_sender:
                 self.questions = deque(q for q in self.questions if q[1].session_id != act.session_id)
                 if act.ok:
@@ -238,7 +308,7 @@ def run_chat(chat: Chat) -> int:
             lines.put(line)
         lines.put(None)
 
-    chat.show("=== Chatocol 채팅 ===  글을 치고 엔터. /찾기 = 상대 다시 찾기, /끝 = 종료")
+    chat.show("=== Chatocol 채팅 ===  글을 치고 엔터. /파일 경로, /찾기, /끝")
     chat.search()
     threading.Thread(target=read, daemon=True).start()
     try:

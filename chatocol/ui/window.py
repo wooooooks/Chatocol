@@ -1,0 +1,368 @@
+"""메신저 창.
+
+대화 처리(Chat)는 뒤쪽 스레드에서 돌고, 창은 앞에서 돈다.
+  창 → 대화: commands 큐에 할 일을 넣는다
+  대화 → 창: events 큐에 일어난 일을 넣는다
+tkinter는 창 스레드에서만 건드린다.
+"""
+from __future__ import annotations
+
+import os
+import queue
+import threading
+import time
+import tkinter as tk
+from tkinter import filedialog, messagebox, ttk
+
+from chatocol.core.actions import AskUser
+from chatocol.core.discovery import BROADCAST, hello, read_hello_ack
+from chatocol.core.header import DiscardFrame, MsgType, decode
+from chatocol.core.receiver import Phase
+
+from .chat import Chat
+from .cli import size_text
+
+PRESENCE_EVERY = 3.0  # "누구 있어?"를 묻는 간격
+OFFLINE_AFTER = 10.0  # 이 시간 동안 소식이 없으면 목록에서 흐리게
+FONT = ("맑은 고딕", 10)
+
+
+class WindowChat(Chat):
+    """Chat이 알리는 것들을 events 큐로 보낸다. 누가 켜져 있는지도 계속 살핀다."""
+
+    def __init__(self, *args, events: queue.Queue, **kwargs) -> None:
+        self.events = events
+        super().__init__(*args, show=self._note, **kwargs)
+        self.last_seen: dict[bytes, float] = {}
+        self._next_presence = 0.0
+
+    def _note(self, text: str) -> None:
+        # 누가 들어왔는지와 이름은 왼쪽 목록에 보이므로 대화창에는 쓰지 않는다
+        if not text.startswith("→") and "의 이름:" not in text:
+            self.events.put(("note", text))
+
+    def on_text(self, src, text):
+        self.events.put(("text", src, text))
+
+    def on_text_sent(self, text, ok, detail):
+        self.events.put(("sent", ok, detail))
+
+    def on_question(self, act):
+        pass  # 창은 state()에서 질문을 읽어 간다
+
+    def _notice(self, src, payload):
+        super()._notice(src, payload)
+        name = read_hello_ack(payload, self._name_session)
+        if name is not None:
+            self.names[src] = name
+            self.last_seen[src] = self.clock()
+            if self.target is None:
+                self.target = src
+        else:
+            try:
+                if decode(payload)[0].msg_type is MsgType.HELLO:
+                    self.last_seen[src] = self.clock()
+                    self._want_name(src)
+            except DiscardFrame:
+                pass
+
+    def step(self, wait: float = 0.05) -> None:
+        now = self.clock()
+        if now >= self._next_presence:
+            self.transport.send(BROADCAST, hello(self._name_session))
+            self._next_presence = now + PRESENCE_EVERY
+        super().step(wait)
+
+    def say(self, text: str) -> None:
+        if self.send_text(text):
+            self.events.put(("mine", self.target, text))
+        else:
+            self.events.put(("restore", text))
+
+    def select(self, mac: bytes) -> None:
+        self.target = mac
+
+    def answer(self, session_id: int, yes: bool) -> None:
+        if self.questions and self.questions[0][1].session_id == session_id:
+            self._answer(yes)
+
+    def state(self) -> tuple:
+        """창에 그릴 현재 상태: (상대, 목록, 질문, 진행 상황)."""
+        now = self.clock()
+        people = tuple(sorted(
+            (self.name_of(mac), mac, now - seen < OFFLINE_AFTER) for mac, seen in self.last_seen.items()
+        ))
+        question = self.questions[0][1] if self.questions else None
+        progress = []
+        sending = self.file_sending
+        if sending and sending.acked_chunks:
+            percent = sending.acked_chunks * 100 // sending.offer.chunk_count
+            progress.append(f"보내는 중: {self.file_name} {percent}%")
+        a = self.receiver.active
+        if a and a.phase is Phase.RECEIVING and a.offer.chunk_count:
+            progress.append(f"받는 중: {a.name} {a.expected * 100 // a.offer.chunk_count}%")
+        return self.target, people, question, "   ".join(progress)
+
+
+def question_text(act, name_of) -> tuple[str, str, str]:
+    """(질문 글, 예 버튼, 아니오 버튼)."""
+    lines = []
+    if isinstance(act, AskUser):
+        lines.append(f"{name_of(act.src)} 님이 파일을 보냅니다: {act.name} ({size_text(act.file_size)})")
+    if act.safety:
+        if act.key_changed:
+            lines.append("경고: 전에 확인한 상대의 키가 바뀌었습니다. 다른 사람일 수 있습니다!")
+        else:
+            lines.append("처음 만난 상대입니다.")
+        lines.append("상대 화면의 번호와 똑같은지 확인하세요.")
+        lines += [f"      {x}" for x in act.safety]
+    if isinstance(act, AskUser):
+        return "\n".join(lines), "받기", "거절"
+    return "\n".join(lines), "같아요", "달라요"
+
+
+class Window:
+    def __init__(self, root: tk.Tk, chat: WindowChat, my_name: str) -> None:
+        self.root, self.chat, self.events = root, chat, chat.events
+        self.commands: queue.Queue = queue.Queue()
+        self.stop = threading.Event()
+        self.logs: dict[bytes | None, list[dict]] = {}
+        self.waiting: list[dict] = []  # 전달 확인을 기다리는 내 글 (보낸 순서대로)
+        self.unread: dict[bytes, int] = {}
+        self.target: bytes | None = None
+        self.names: dict[bytes, str] = {}
+        self.people: tuple = ()
+        self.question = None
+        self._build(my_name)
+        self.worker = threading.Thread(target=self._work, daemon=True)
+        self.worker.start()
+        self.root.after(100, self._tick)
+        self.root.protocol("WM_DELETE_WINDOW", self.close)
+
+    # ----- 화면 만들기 -----
+
+    def _build(self, my_name: str) -> None:
+        self.root.title(f"Chatocol - {my_name}")
+        self.root.geometry("720x560")
+        self.root.minsize(520, 400)
+
+        left = ttk.Frame(self.root, padding=(8, 8, 0, 8))
+        left.pack(side="left", fill="y")
+        ttk.Label(left, text="상대", font=FONT).pack(anchor="w")
+        self.list = tk.Listbox(left, width=22, font=FONT, activestyle="none", exportselection=False)
+        self.list.pack(fill="y", expand=True)
+        self.list.bind("<<ListboxSelect>>", self._on_pick)
+        ttk.Button(left, text="받은 파일 폴더", command=self._open_folder).pack(fill="x", pady=(6, 0))
+
+        right = ttk.Frame(self.root, padding=8)
+        right.pack(side="left", fill="both", expand=True)
+        self.header = ttk.Label(right, text="상대를 찾는 중...", font=(FONT[0], 11, "bold"))
+        self.header.pack(anchor="w")
+
+        # 아래부터 붙여야 창을 줄여도 입력칸이 사라지지 않는다
+        bottom = ttk.Frame(right)
+        bottom.pack(side="bottom", fill="x")
+        self.entry = ttk.Entry(bottom, font=FONT)
+        self.entry.pack(side="left", fill="x", expand=True, ipady=3)
+        ttk.Button(bottom, text="파일", width=6, command=self._pick_file).pack(side="left", padx=(6, 0))
+        ttk.Button(bottom, text="전송", width=6, command=self._send).pack(side="left", padx=(6, 0))
+        # 한글 조합 중에 엔터를 치면 마지막 글자가 늦게 들어올 수 있어 잠깐 뒤에 읽는다
+        self.entry.bind("<Return>", lambda e: self.root.after(20, self._send))
+        self.status = ttk.Label(right, text="", font=FONT)
+        self.status.pack(side="bottom", anchor="w", pady=2)
+
+        self.ask = tk.Frame(right, background="#fff3c4", padx=8, pady=6)
+        self.ask_label = tk.Label(self.ask, background="#fff3c4", justify="left", font=FONT, wraplength=440)
+        self.ask_label.pack(anchor="w")
+        buttons = tk.Frame(self.ask, background="#fff3c4")
+        buttons.pack(anchor="e")
+        self.yes = ttk.Button(buttons, command=lambda: self._answer(True))
+        self.yes.pack(side="left", padx=4)
+        self.no = ttk.Button(buttons, command=lambda: self._answer(False))
+        self.no.pack(side="left")
+
+        self.body = ttk.Frame(right)
+        self.body.pack(side="top", fill="both", expand=True, pady=(4, 0))
+        self.view = tk.Text(self.body, font=FONT, wrap="word", state="disabled", padx=8, pady=8,
+                            background="#ffffff", foreground="#000000")
+        scroll = ttk.Scrollbar(self.body, command=self.view.yview)
+        self.view.configure(yscrollcommand=scroll.set)
+        scroll.pack(side="right", fill="y")
+        self.view.pack(side="left", fill="both", expand=True)
+        self.view.tag_configure("mine", justify="right", background="#fff0a8", lmargin1=80, lmargin2=80,
+                                spacing1=4, spacing3=2)
+        self.view.tag_configure("theirs", justify="left", background="#e8eef5", rmargin=80,
+                                spacing1=4, spacing3=2)
+        self.view.tag_configure("note", justify="center", foreground="#777777", spacing1=4)
+        self.view.tag_configure("mark", justify="right", foreground="#888888", font=(FONT[0], 8))
+        self.view.tag_configure("theirtime", justify="left", foreground="#888888", font=(FONT[0], 8))
+        self.view.tag_configure("fail", justify="right", foreground="#cc0000", font=(FONT[0], 8))
+        self.entry.focus_set()
+
+    # ----- 대화 스레드 -----
+
+    def _work(self) -> None:
+        last = 0.0
+        try:
+            while not self.stop.is_set():
+                while not self.commands.empty():
+                    self.commands.get()()
+                self.chat.step()
+                if time.monotonic() - last > 0.2:
+                    last = time.monotonic()
+                    self.events.put(("state", self.chat.state(), dict(self.chat.names)))
+            for sender in self.chat._senders():
+                self.chat._apply(sender.cancel(self.chat.clock()), from_sender=True)
+            self.chat._apply(self.chat.receiver.cancel(self.chat.clock()))
+        except Exception as e:  # 뒤에서 조용히 멈추지 않고 알려 준다
+            self.events.put(("crash", f"{type(e).__name__}: {e}"))
+
+    # ----- 대화에서 온 일 처리 -----
+
+    def _tick(self) -> None:
+        changed = False
+        while not self.events.empty():
+            event = self.events.get()
+            kind = event[0]
+            if kind == "state":
+                changed |= self._apply_state(event[1], event[2])
+                continue
+            changed = True
+            if kind == "text":
+                _, src, text = event
+                self._add(src, "theirs", text)
+                if src != self.target and self.target is not None:
+                    self.unread[src] = self.unread.get(src, 0) + 1
+                    self._draw_list()
+                if self.root.focus_displayof() is None:
+                    self.root.bell()
+            elif kind == "mine":
+                self.waiting.append(self._add(event[1], "mine", event[2]))
+            elif kind == "sent" and self.waiting:
+                entry = self.waiting.pop(0)
+                entry["mark"] = "전달됨" if event[1] else f"전달 실패: {event[2]}"
+                entry["ok"] = event[1]
+            elif kind == "note":
+                self._add(self.target, "note", event[1].strip("()"))
+            elif kind == "restore" and not self.entry.get():
+                self.entry.insert(0, event[1])
+            elif kind == "crash":
+                messagebox.showerror("Chatocol", f"문제가 생겨 멈췄습니다.\n{event[1]}")
+        if changed:
+            self._draw()
+        self.root.after(100, self._tick)
+
+    def _apply_state(self, state: tuple, names: dict) -> bool:
+        target, people, question, progress = state
+        self.names = names
+        self.status.configure(text=progress)
+        changed = False
+        if target != self.target:
+            if self.target is None:  # 상대가 정해지기 전의 안내를 옮겨 온다
+                self.logs[target] = self.logs.pop(None, []) + self.logs.get(target, [])
+            self.target = target
+            self.unread.pop(target, None)
+            changed = True
+        if people != self.people or changed:
+            self.people = people
+            self._draw_list()
+        if question != self.question:
+            self.question = question
+            self._draw_question()
+        self.header.configure(text=self._name(target) if target else "상대를 찾는 중...")
+        return changed
+
+    # ----- 그리기 -----
+
+    def _name(self, mac: bytes) -> str:
+        return self.names.get(mac) or mac.hex(":")[-5:]
+
+    def _add(self, peer, kind: str, text: str) -> dict:
+        entry = {"kind": kind, "text": text, "time": time.strftime("%H:%M"), "mark": "", "ok": True}
+        self.logs.setdefault(peer, []).append(entry)
+        return entry
+
+    def _draw(self) -> None:
+        self.view.configure(state="normal")
+        self.view.delete("1.0", "end")
+        for e in self.logs.get(self.target, [])[-500:]:
+            if e["kind"] == "note":
+                self.view.insert("end", e["text"] + "\n", "note")
+                continue
+            self.view.insert("end", f" {e['text']} \n", e["kind"])
+            if e["kind"] == "mine":
+                mark = e["mark"] or "보내는 중..."
+                self.view.insert("end", f"{e['time']}  {mark}\n", "mark" if e["ok"] else "fail")
+            else:
+                self.view.insert("end", f"{e['time']}\n", "theirtime")
+        self.view.configure(state="disabled")
+        self.view.see("end")
+
+    def _draw_list(self) -> None:
+        self.list.delete(0, "end")
+        for i, (name, mac, online) in enumerate(self.people):
+            count = f"  ({self.unread[mac]})" if self.unread.get(mac) else ""
+            self.list.insert("end", f"{'●' if online else '○'} {name}{count}")
+            self.list.itemconfigure(i, foreground="#000000" if online else "#999999")
+            if mac == self.target:
+                self.list.selection_set(i)
+
+    def _draw_question(self) -> None:
+        if self.question is None:
+            self.ask.pack_forget()
+            return
+        text, yes, no = question_text(self.question, self._name)
+        self.ask_label.configure(text=text)
+        self.yes.configure(text=yes)
+        self.no.configure(text=no)
+        self.ask.pack(side="bottom", fill="x", pady=(4, 0), before=self.body)
+        self.root.bell()
+
+    # ----- 사용자가 한 일 -----
+
+    def _send(self) -> None:
+        text = self.entry.get()
+        if not text.strip():
+            return
+        self.entry.delete(0, "end")
+        self.commands.put(lambda: self.chat.say(text))
+
+    def _pick_file(self) -> None:
+        path = filedialog.askopenfilename(title="보낼 파일")
+        if path:
+            self.commands.put(lambda: self.chat.send_file(os.path.normpath(path)))
+
+    def _answer(self, yes: bool) -> None:
+        if self.question is not None:
+            session_id = self.question.session_id
+            self.commands.put(lambda: self.chat.answer(session_id, yes))
+
+    def _on_pick(self, _event=None) -> None:
+        chosen = self.list.curselection()
+        if chosen and chosen[0] < len(self.people):
+            mac = self.people[chosen[0]][1]
+            self.commands.put(lambda: self.chat.select(mac))
+
+    def _open_folder(self) -> None:
+        os.makedirs(self.chat.recv_dir, exist_ok=True)
+        os.startfile(os.path.abspath(self.chat.recv_dir))
+
+    def close(self) -> None:
+        self.stop.set()
+        self.worker.join(timeout=3)
+        self.root.destroy()
+
+
+def show_error(message: str) -> None:
+    """창을 띄우기 전에 난 오류 (더블클릭으로 켜면 까만 창이 없어서 창으로 알린다)."""
+    root = tk.Tk()
+    root.withdraw()
+    messagebox.showerror("Chatocol", message)
+    root.destroy()
+
+
+def run_window(chat: WindowChat, my_name: str) -> int:
+    root = tk.Tk()
+    Window(root, chat, my_name)
+    root.mainloop()
+    return 0

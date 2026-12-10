@@ -1,0 +1,406 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<!-- 밖의 어떤 주소에도 접속하지 못하게 막는다 -->
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline' 'unsafe-eval'; img-src data:">
+<title>Chatocol</title>
+<style>
+:root {
+  color-scheme: light;
+  --bg: #ffffff; --side: #f5f5f7; --bar: rgba(255, 255, 255, .72); --line: rgba(60, 60, 67, .13);
+  --text: #1d1d1f; --muted: #86868b; --their: #e9e9eb; --fill: rgba(118, 118, 128, .12);
+  --blue: #007aff; --red: #ff3b30; --green: #34c759; --sheet: rgba(250, 250, 252, .86);
+}
+:root[data-theme="dark"] {
+  color-scheme: dark;
+  --bg: #000000; --side: #1c1c1e; --bar: rgba(22, 22, 23, .72); --line: rgba(120, 120, 128, .28);
+  --text: #f5f5f7; --muted: #8e8e93; --their: #26262a; --fill: rgba(118, 118, 128, .24);
+  --blue: #0a84ff; --red: #ff453a; --green: #30d158; --sheet: rgba(40, 40, 43, .86);
+}
+/* 테마를 바꿀 때만 색이 부드럽게 넘어간다 */
+.fading, .fading * { transition: background-color .35s, color .35s, border-color .35s !important; }
+* { box-sizing: border-box; margin: 0; padding: 0; }
+html, body { height: 100%; overflow: hidden; }
+body { display: flex; font: 14px/1.4 -apple-system, "SF Pro Text", "Pretendard", "Segoe UI Variable Text", "Segoe UI", "맑은 고딕", sans-serif;
+  background: var(--bg); color: var(--text); user-select: none; -webkit-font-smoothing: antialiased; letter-spacing: -.1px; }
+button { font: inherit; border: 0; cursor: default; background: none; color: inherit; }
+svg { width: 18px; height: 18px; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
+::-webkit-scrollbar { width: 9px; }
+::-webkit-scrollbar-thumb { background: var(--fill); border-radius: 9px; border: 2px solid transparent; background-clip: padding-box; }
+
+/* ----- 왼쪽 목록 ----- */
+aside { width: 260px; flex: none; background: var(--side); border-right: 1px solid var(--line); display: flex; flex-direction: column; }
+.top { display: flex; align-items: center; justify-content: space-between; padding: 16px 16px 10px 18px; }
+.top h1 { font-size: 22px; font-weight: 700; letter-spacing: -.5px; }
+.icon { width: 30px; height: 30px; border-radius: 8px; display: grid; place-items: center; color: var(--blue); transition: background .2s, transform .15s; }
+.icon:hover { background: var(--fill); }
+.icon:active { transform: scale(.9); }
+.tools { display: flex; gap: 2px; }
+#theme svg { animation: turn .45s cubic-bezier(.3, 1.4, .5, 1); }
+#people { list-style: none; flex: 1; overflow-y: auto; padding: 0 8px; }
+.person { display: flex; align-items: center; gap: 10px; padding: 9px 10px; border-radius: 10px; transition: background .18s; animation: appear .4s ease both; }
+.person:hover { background: var(--fill); }
+.person.on { background: var(--blue); color: #fff; }
+.person.on .preview, .person.on .when { color: rgba(255, 255, 255, .78); }
+.person .who { flex: 1; min-width: 0; }
+.line1 { display: flex; justify-content: space-between; gap: 6px; align-items: baseline; }
+.name { font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.when { font-size: 11.5px; color: var(--muted); flex: none; }
+.line2 { display: flex; justify-content: space-between; gap: 6px; align-items: center; }
+.preview { font-size: 12.5px; color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.badge { min-width: 18px; height: 18px; border-radius: 9px; background: var(--blue); color: #fff; font-size: 11px; font-weight: 600; display: grid; place-items: center; padding: 0 5px; flex: none; animation: spring .4s cubic-bezier(.3, 1.6, .5, 1); }
+.person.on .badge { background: #fff; color: var(--blue); }
+.avatar { position: relative; width: 42px; height: 42px; border-radius: 50%; display: grid; place-items: center; color: #fff; font-weight: 600; font-size: 17px; flex: none; background: linear-gradient(#a7adbd, #868c9b); }
+.avatar.online::after { content: ""; position: absolute; right: 0; bottom: 0; width: 11px; height: 11px; border-radius: 50%; background: var(--green); border: 2px solid var(--side); }
+.mine-name { padding: 10px 18px 14px; font-size: 12px; color: var(--muted); border-top: 1px solid var(--line); }
+
+/* ----- 대화 ----- */
+main { flex: 1; display: flex; flex-direction: column; min-width: 0; position: relative; }
+header { position: absolute; top: 0; left: 0; right: 9px; z-index: 2; height: 76px; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 3px;
+  background: var(--bar); backdrop-filter: saturate(180%) blur(20px); border-bottom: 1px solid var(--line); }
+header .avatar { width: 36px; height: 36px; font-size: 15px; }
+header .avatar.online::after { border-color: var(--bg); width: 10px; height: 10px; }
+header .title { font-size: 12px; font-weight: 500; display: flex; align-items: center; gap: 4px; }
+header .title svg { width: 11px; height: 11px; color: var(--muted); stroke-width: 2.4; }
+#messages { flex: 1; overflow-y: auto; padding: 88px 18px 10px; display: flex; flex-direction: column; }
+.stamp { align-self: center; color: var(--muted); font-size: 11px; font-weight: 500; margin: 14px 0 8px; }
+.note { align-self: center; color: var(--muted); font-size: 11.5px; margin: 8px 0; text-align: center; white-space: pre-line; max-width: 80%; overflow-wrap: anywhere; user-select: text; }
+.row { display: flex; flex-direction: column; align-items: flex-start; margin-top: 2px; }
+.row.mine { align-items: flex-end; }
+.row.theirs + .row.mine, .row.mine + .row.theirs { margin-top: 9px; }
+.bubble { position: relative; max-width: min(66%, 460px); padding: 7px 13px 8px; border-radius: 18px; white-space: pre-wrap; overflow-wrap: anywhere; user-select: text; font-size: 14.5px; line-height: 1.35; }
+.theirs .bubble { background: var(--their); }
+.mine .bubble { background: var(--blue); color: #fff; }
+.mine .bubble::selection { background: rgba(255, 255, 255, .35); }
+/* 말풍선 꼬리: 같은 사람이 이어서 보낸 것 중 마지막에만 */
+.row.mine:not(:has(+ .row.mine)) .bubble::before, .row.theirs:not(:has(+ .row.theirs)) .bubble::before {
+  content: ""; position: absolute; bottom: 0; width: 18px; height: 17px; }
+.row.mine:not(:has(+ .row.mine)) .bubble::before { right: -6px; background: var(--blue); clip-path: path("M0 0 C 11 0 11 12 18 17 C 10 18 3 16 0 12 Z"); }
+.row.theirs:not(:has(+ .row.theirs)) .bubble::before { left: -6px; background: var(--their); clip-path: path("M18 0 C 7 0 7 12 0 17 C 8 18 15 16 18 12 Z"); }
+.status { font-size: 10.5px; color: var(--muted); font-weight: 500; margin: 3px 4px 0; display: none; }
+.row.mine:not(:has(~ .row.mine)) .status { display: block; animation: appear .3s ease both; }
+.row.mine .status.bad { display: block; color: var(--red); }
+.row.new.mine .bubble { animation: sendIn .42s cubic-bezier(.25, 1.25, .4, 1) both; transform-origin: bottom right; }
+.row.new.theirs .bubble { animation: receiveIn .42s cubic-bezier(.25, 1.25, .4, 1) both; transform-origin: bottom left; }
+.note.new, .stamp.new { animation: appear .4s ease both; }
+
+/* 상대가 없을 때 */
+.empty { margin: auto; text-align: center; color: var(--muted); animation: appear .6s ease both; }
+.empty svg { width: 52px; height: 52px; stroke-width: 1.1; margin-bottom: 12px; animation: breathe 2.8s ease-in-out infinite; }
+.empty h3 { color: var(--text); font-size: 17px; font-weight: 600; margin-bottom: 3px; }
+.empty div { font-size: 13px; }
+
+/* 질문 시트, 진행률 */
+.sheet { margin: 0 auto 8px; width: min(400px, calc(100% - 32px)); background: var(--sheet); backdrop-filter: saturate(180%) blur(30px); border: 1px solid var(--line); border-radius: 16px; box-shadow: 0 12px 40px rgba(0, 0, 0, .14); overflow: hidden; }
+#ask { text-align: center; animation: sheetUp .45s cubic-bezier(.2, 1.1, .3, 1) both; }
+#ask .body { padding: 15px 18px 13px; }
+#ask .what { font-weight: 600; font-size: 14.5px; white-space: pre-line; overflow-wrap: anywhere; }
+#ask.warn .what { color: var(--red); }
+#ask .hint { color: var(--muted); font-size: 12px; margin-top: 5px; }
+#ask .code { font: 500 14.5px/1.75 "SF Mono", Consolas, monospace; letter-spacing: .5px; margin-top: 9px; padding: 7px; border-radius: 9px; background: var(--fill); white-space: pre; user-select: text; }
+#ask .buttons { display: flex; border-top: 1px solid var(--line); }
+.btn { flex: 1; padding: 11px; color: var(--blue); font-size: 14.5px; transition: background .15s; }
+.btn + .btn { border-left: 1px solid var(--line); }
+.btn:hover { background: var(--fill); }
+.btn.yes { font-weight: 600; }
+#ask.warn .btn.yes { color: var(--red); }
+#progress .sheet { padding: 10px 14px 12px; animation: sheetUp .35s ease both; }
+.label { display: flex; justify-content: space-between; gap: 10px; font-size: 12px; margin-bottom: 7px; }
+.label span:first-child { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; font-weight: 500; }
+.label span:last-child { color: var(--muted); font-variant-numeric: tabular-nums; }
+.track { height: 4px; border-radius: 4px; background: var(--fill); overflow: hidden; }
+.track i { display: block; height: 100%; background: var(--blue); border-radius: 4px; transition: width .35s cubic-bezier(.3, .7, .4, 1); }
+
+/* 입력칸 */
+footer { display: flex; align-items: center; gap: 10px; padding: 8px 16px 14px; }
+#file { width: 32px; height: 32px; border-radius: 50%; background: var(--fill); color: var(--muted); display: grid; place-items: center; flex: none; transition: transform .3s cubic-bezier(.3, 1.6, .5, 1), color .2s; }
+#file:hover { color: var(--text); transform: rotate(90deg); }
+.field { flex: 1; display: flex; align-items: center; border: 1px solid var(--line); border-radius: 19px; padding: 3px 3px 3px 14px; min-height: 36px; transition: border-color .2s, box-shadow .2s; }
+.field:focus-within { border-color: rgba(0, 122, 255, .55); box-shadow: 0 0 0 3.5px rgba(0, 122, 255, .16); }
+#input { flex: 1; min-width: 0; border: 0; outline: 0; background: none; color: var(--text); font: inherit; font-size: 14.5px; user-select: text; }
+#input::placeholder { color: var(--muted); }
+#send { width: 28px; height: 28px; border-radius: 50%; background: var(--blue); color: #fff; display: grid; place-items: center; flex: none; transition: transform .35s cubic-bezier(.3, 1.7, .5, 1), opacity .2s; }
+#send svg { width: 16px; height: 16px; stroke-width: 2.8; }
+#send.idle { transform: scale(0); opacity: 0; pointer-events: none; }
+#send:active { transform: scale(.85); }
+
+@keyframes sendIn { from { opacity: 0; transform: translateY(26px) scale(.65); } }
+@keyframes receiveIn { from { opacity: 0; transform: translateY(14px) scale(.65); } }
+@keyframes appear { from { opacity: 0; transform: translateY(5px); } }
+@keyframes spring { from { transform: scale(0); } }
+@keyframes turn { from { opacity: 0; transform: rotate(-90deg) scale(.5); } }
+@keyframes sheetUp { from { opacity: 0; transform: translateY(40px) scale(.95); } }
+@keyframes breathe { 50% { transform: scale(1.08); opacity: .55; } }
+@media (prefers-reduced-motion: reduce) { * { animation: none !important; transition: none !important; } }
+</style>
+</head>
+<body>
+<aside>
+  <div class="top">
+    <h1>메시지</h1>
+    <div class="tools">
+      <button class="icon" id="theme"></button>
+      <button class="icon" id="folder" title="받은 파일 폴더 열기">
+        <svg viewBox="0 0 24 24"><path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/></svg>
+      </button>
+    </div>
+  </div>
+  <ul id="people"></ul>
+  <div class="mine-name" id="me"></div>
+</aside>
+<main>
+  <header id="header"></header>
+  <div id="messages"></div>
+  <div id="progress"></div>
+  <div id="askbox"></div>
+  <footer>
+    <button id="file" title="파일 보내기">
+      <svg viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></svg>
+    </button>
+    <div class="field">
+      <input id="input" placeholder="메시지" autocomplete="off" spellcheck="false">
+      <button id="send" class="idle" title="보내기">
+        <svg viewBox="0 0 24 24"><path d="M12 19V5M5.5 11.5L12 5l6.5 6.5"/></svg>
+      </button>
+    </div>
+  </footer>
+</main>
+<script>
+// 남이 보낸 글·이름은 항상 textContent로만 넣는다 (HTML로 해석되지 않게)
+const $ = id => document.getElementById(id);
+const logs = {};        // 상대 → 메시지 목록
+const waiting = [];     // 전달 확인을 기다리는 내 글 (보낸 순서)
+const unread = {};
+const GAP = 5 * 60 * 1000;   // 이만큼 뜸했으면 시각을 다시 보여 준다
+let target = "", people = [], askId = null, drawnPeople = "", drawnHeader = "";
+const api = () => window.pywebview.api;
+
+function el(tag, cls, text) {
+  const e = document.createElement(tag);
+  if (cls) e.className = cls;
+  if (text !== undefined) e.textContent = text;
+  return e;
+}
+const clock = at => new Date(at).toLocaleTimeString("ko-KR", { hour: "numeric", minute: "2-digit" });
+const avatar = p => el("div", "avatar" + (p.online ? " online" : ""), [...p.name][0] || "?");
+
+function drawPeople() {
+  const rows = people.map(p => {
+    const list = logs[p.id] || [];
+    const last = [...list].reverse().find(m => m.kind !== "note");
+    return { ...p, preview: last ? last.text : (p.online ? "접속 중" : "자리 비움"), when: last ? clock(last.at) : "" };
+  });
+  const key = JSON.stringify([rows, target, unread]);
+  if (key === drawnPeople) return;      // 안 바뀌었으면 다시 그리지 않는다 (애니메이션 반복 방지)
+  drawnPeople = key;
+  $("people").replaceChildren(...rows.map(p => {
+    const li = el("li", "person" + (p.id === target ? " on" : ""));
+    const who = el("div", "who"), first = el("div", "line1"), second = el("div", "line2");
+    first.append(el("span", "name", p.name), el("span", "when", p.when));
+    second.appendChild(el("span", "preview", p.preview));
+    if (unread[p.id]) second.appendChild(el("span", "badge", unread[p.id]));
+    who.append(first, second);
+    li.append(avatar(p), who);
+    li.onclick = () => api().select(p.id);
+    return li;
+  }));
+}
+
+function drawHeader() {
+  const p = people.find(x => x.id === target);
+  const key = JSON.stringify(p || null);
+  if (key === drawnHeader) return;
+  drawnHeader = key;
+  if (!p) { $("header").replaceChildren(el("div", "title", "Chatocol")); return; }
+  const title = el("div", "title", p.name);
+  title.title = "둘만 읽을 수 있도록 암호화돼요";
+  title.insertAdjacentHTML("beforeend", '<svg viewBox="0 0 24 24"><rect x="5" y="11" width="14" height="10" rx="2.5"/><path d="M8 11V7.5a4 4 0 0 1 8 0V11"/></svg>');
+  $("header").replaceChildren(avatar(p), title);
+}
+
+function messageNode(m, fresh) {
+  if (m.kind === "note") return el("div", "note" + (fresh ? " new" : ""), m.text);
+  const row = el("div", `row ${m.kind}` + (fresh ? " new" : ""));
+  row.appendChild(el("div", "bubble", m.text));
+  if (m.kind === "mine") {
+    const text = m.state === "sending" ? "보내는 중…" : m.state === "ok" ? "전달됨" : "전달 안 됨 · " + m.detail;
+    row.appendChild(el("div", "status " + m.state, text));
+  }
+  m.node = row;
+  return row;
+}
+
+// 메시지 하나를 붙인다. 오랜만이면 앞에 시각을 넣는다.
+function append(list, index, fresh) {
+  const m = list[index];
+  if (index === 0 || m.at - list[index - 1].at > GAP)
+    $("messages").appendChild(el("div", "stamp" + (fresh ? " new" : ""), "오늘 " + clock(m.at)));
+  $("messages").appendChild(messageNode(m, fresh));
+}
+
+function drawEmpty() {
+  const box = el("div", "empty");
+  box.innerHTML = '<svg viewBox="0 0 24 24"><path d="M12 3.5c-5 0-9 3.4-9 7.6 0 2.4 1.3 4.5 3.3 5.900L5.500 20.500l4-1.900c.8.200 1.600.200 2.500.200 5 0 9-3.400 9-7.600s-4-7.700-9-7.700z"/></svg>';
+  box.append(el("h3", "", target ? "첫 인사를 건네 보세요" : "주변을 찾는 중"),
+             el("div", "", target ? "글과 파일은 암호화되어 전달돼요" : "상대 PC에서도 메신저를 켜 주세요"));
+  $("messages").replaceChildren(box);
+}
+
+function scrollDown(smooth) {
+  $("messages").scrollTo({ top: $("messages").scrollHeight, behavior: smooth ? "smooth" : "auto" });
+}
+
+function drawMessages() {
+  const list = logs[target] || [];
+  if (!list.length) return drawEmpty();
+  $("messages").replaceChildren();
+  list.forEach((_, i) => append(list, i, false));
+  scrollDown(false);
+}
+
+function add(peer, message) {
+  message.at = Date.now();
+  const list = logs[peer] || (logs[peer] = []);
+  list.push(message);
+  if (list.length > 300) list.shift();
+  if (peer === target) {
+    if (list.length === 1) $("messages").replaceChildren();
+    append(list, list.length - 1, true);
+    scrollDown(true);
+  }
+  drawPeople();
+}
+
+function drawAsk(q) {
+  const id = q ? q.id : null;
+  if (id === askId) return;
+  askId = id;
+  if (!q) { $("askbox").replaceChildren(); return; }
+  const card = el("div", "sheet" + (q.warn ? " warn" : ""));
+  card.id = "ask";
+  const body = el("div", "body");
+  body.appendChild(el("div", "what", q.title));
+  if (q.safety.length)
+    body.append(el("div", "hint", "상대 화면의 번호와 똑같은지 직접 보거나 말로 확인하세요."),
+                el("div", "code", q.safety.join("\n")));
+  const buttons = el("div", "buttons");
+  for (const [label, yes] of [[q.no, false], [q.yes, true]]) {
+    const b = el("button", "btn " + (yes ? "yes" : "no"), label);
+    b.onclick = () => { api().answer(q.id, yes); $("askbox").replaceChildren(); };
+    buttons.appendChild(b);
+  }
+  card.append(body, buttons);
+  $("askbox").replaceChildren(card);
+  scrollDown(true);
+}
+
+function drawProgress(items) {
+  const box = $("progress");
+  while (box.children.length > items.length) box.lastChild.remove();
+  items.forEach((item, i) => {
+    let card = box.children[i];
+    if (!card) {
+      card = el("div", "sheet");
+      const label = el("div", "label");
+      label.append(el("span"), el("span"));
+      const track = el("div", "track");
+      track.appendChild(el("i"));
+      card.append(label, track);
+      box.appendChild(card);
+    }
+    card.firstChild.children[0].textContent = item.label;
+    card.firstChild.children[1].textContent = item.percent + "%";
+    card.querySelector("i").style.width = item.percent + "%";
+  });
+}
+
+// 테마: 자동(윈도우 설정 따라감) → 라이트 → 다크
+const THEMES = {
+  auto: ["자동", '<circle cx="12" cy="12" r="8.5"/><path d="M12 3.5a8.5 8.5 0 0 1 0 17z" fill="currentColor"/>'],
+  light: ["라이트", '<circle cx="12" cy="12" r="4"/><path d="M12 2.5v2M12 19.5v2M2.5 12h2M19.5 12h2M5.3 5.3l1.4 1.4M17.3 17.3l1.4 1.4M18.7 5.3l-1.4 1.4M6.7 17.3l-1.4 1.4"/>'],
+  dark: ["다크", '<path d="M20 14.5A8.5 8.5 0 0 1 9.5 4a8.5 8.5 0 1 0 10.5 10.5z"/>'],
+};
+const systemDark = window.matchMedia("(prefers-color-scheme: dark)");
+let theme = "auto";
+function applyTheme() {
+  const dark = theme === "dark" || (theme === "auto" && systemDark.matches);
+  document.documentElement.dataset.theme = dark ? "dark" : "light";
+  $("theme").title = "화면 테마: " + THEMES[theme][0] + " (눌러서 바꾸기)";
+  $("theme").innerHTML = '<svg viewBox="0 0 24 24">' + THEMES[theme][1] + "</svg>";
+}
+systemDark.addEventListener("change", applyTheme);
+$("theme").onclick = () => {
+  const names = Object.keys(THEMES);
+  theme = names[(names.indexOf(theme) + 1) % names.length];
+  document.body.classList.add("fading");
+  setTimeout(() => document.body.classList.remove("fading"), 400);
+  applyTheme();
+  api().set_theme(theme);
+};
+applyTheme();
+
+const handlers = {
+  hello: e => { $("me").textContent = "내 이름  " + e.name; theme = e.theme; applyTheme(); },
+  state: e => {
+    people = e.people;
+    if (e.target !== target) {
+      if (!target && logs[""]) { logs[e.target] = logs[""].concat(logs[e.target] || []); delete logs[""]; }
+      target = e.target;
+      delete unread[target];
+      drawMessages();
+    }
+    drawPeople(); drawHeader(); drawAsk(e.question); drawProgress(e.progress);
+  },
+  text: e => {
+    if (target && e.peer !== target) unread[e.peer] = (unread[e.peer] || 0) + 1;
+    add(e.peer, { kind: "theirs", text: e.text });
+  },
+  mine: e => {
+    const m = { kind: "mine", text: e.text, state: "sending" };
+    waiting.push(m);
+    add(e.peer, m);
+  },
+  sent: e => {
+    const m = waiting.shift();
+    if (!m) return;
+    m.state = e.ok ? "ok" : "bad";
+    m.detail = e.detail;
+    const old = m.node;
+    if (old && old.isConnected) old.replaceWith(messageNode(m, false));
+  },
+  note: e => add(target, { kind: "note", text: e.text }),
+  restore: e => { if (!$("input").value) { $("input").value = e.text; updateSend(); } },
+  crash: e => add(target, { kind: "note", text: "문제가 생겨 멈췄습니다. 창을 닫고 다시 켜 주세요.\n" + e.text }),
+};
+window.chatocol = { receive: events => events.forEach(e => handlers[e.type](e)) };
+
+function updateSend() { $("send").classList.toggle("idle", !$("input").value.trim()); }
+function send() {
+  const text = $("input").value;
+  if (!text.trim()) return;
+  $("input").value = "";
+  updateSend();
+  api().send(text);
+}
+// 한글 조합 중에 누른 엔터는 글자가 완성된 뒤에 보낸다
+let enterWaiting = false;
+$("input").addEventListener("keydown", e => {
+  if (e.key !== "Enter") return;
+  e.preventDefault();
+  if (e.isComposing || e.keyCode === 229) enterWaiting = true;
+  else send();
+});
+$("input").addEventListener("compositionend", () => {
+  if (enterWaiting) { enterWaiting = false; setTimeout(send, 0); }
+});
+$("input").addEventListener("input", updateSend);
+$("send").onclick = () => { send(); $("input").focus(); };
+$("file").onclick = () => api().pick_file();
+$("folder").onclick = () => api().open_folder();
+
+drawEmpty(); drawHeader();
+window.addEventListener("pywebviewready", () => { api().ready(); $("input").focus(); });
+</script>
+</body>
+</html>
