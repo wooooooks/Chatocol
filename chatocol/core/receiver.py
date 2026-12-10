@@ -211,7 +211,10 @@ class Receiver:
             return self._fail_active(Reason.OTHER, f"조각 수 불일치: END {seq}, 받은 수 {a.expected}", now)
         if a.hasher.digest() != a.offer.sha256:
             return self._fail_active(Reason.HASH_MISMATCH, "해시 불일치", now)
-        saved = self.store.commit(a.name)
+        try:
+            saved = self.store.commit(a.name)
+        except OSError as e:  # 파일이 잠김, 디스크 문제 등
+            return self._fail_active(_os_reason(e), f"저장 실패: {e}", now)
         frame = self._frame(MsgType.END_ACK, a.session_id, body=encode_reason(Reason.OK))
         self._remember(a.session_id, MsgType.END, frame, now)
         self.active = None
@@ -243,14 +246,18 @@ class Receiver:
         a = self.active
         assert a is not None
         self.active = None
-        if a.phase is Phase.RECEIVING:
-            self.store.discard(a.name)
         actions: list[Action] = []
+        if a.phase is Phase.RECEIVING:
+            try:
+                self.store.discard(a.name)
+            except OSError as e:  # 못 지워도 프로그램은 계속 돌아야 한다
+                actions.append(Log(f"[B] .part를 지우지 못함: {e}"))
         if remember:
             frame = self._frame(MsgType.END_ACK, a.session_id, body=encode_reason(reason))
             self._remember(a.session_id, MsgType.END, frame, now)
             if reply:
                 actions.append(Send(a.src, frame))
+        # Finished를 마지막에 둔다 (화면이 결과를 마지막으로 보여 주게)
         return [*actions, Finished(a.session_id, False, reason, detail)]
 
     def _remember(self, session_id: int, trigger: MsgType, frame: bytes, now: float) -> None:

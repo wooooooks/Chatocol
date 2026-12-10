@@ -93,6 +93,12 @@ class Trust(unittest.TestCase):
 
 
 class Loss(unittest.TestCase):
+    def test_oldest_chunk_of_a_full_window_can_be_resent(self):
+        content = os.urandom(1400 * 300)
+        s = secure(content, drop=drop_nth(MsgType.DATA, seq=100)).run()
+        self.assertTrue(s.a.ok and s.b.ok, (s.a_results, s.b_results))
+        self.assertEqual(s.store_b.saved["report.txt"], content)
+
     def test_each_message_lost_once(self):
         for t in (MsgType.KEY_INIT, MsgType.KEY_RESP, MsgType.OFFER, MsgType.ACCEPT,
                   MsgType.DATA, MsgType.ACK, MsgType.END, MsgType.END_ACK):
@@ -221,6 +227,64 @@ class FileChanged(unittest.TestCase):
         self.assertIn("파일이 바뀜", s.a.detail)
         self.assertEqual(s.store_b.saved, {})
         self.assertEqual(s.store_b.parts, {})
+
+
+class StorageErrors(unittest.TestCase):
+    """저장소 오류가 나도 프로그램이 죽지 않고 양쪽이 결과를 안다."""
+
+    def fail(self, *args):
+        raise PermissionError("파일이 잠겨 있음")
+
+    def test_saving_fails_at_the_end(self):
+        s = secure()
+        s.store_b.commit = self.fail
+        s.run()
+        self.assertFalse(s.a.ok)
+        self.assertFalse(s.b.ok)
+        self.assertIn("저장 실패", s.b.detail)
+        self.assertEqual(s.store_b.parts, {})
+
+    def test_saving_and_cleanup_both_fail(self):
+        s = secure()
+        s.store_b.commit = self.fail
+        s.store_b.discard = self.fail
+        s.run()
+        self.assertFalse(s.a.ok)
+        self.assertFalse(s.b.ok)
+
+    def test_source_unreadable_while_sending(self):
+        for first_bad in (0, 20):
+            with self.subTest(first_bad=first_bad):
+                s = secure(os.urandom(100_000))
+                real = s.store_a.read_chunk
+
+                def read(path, index, size):
+                    if index >= first_bad:
+                        raise OSError("USB가 뽑힘")
+                    return real(path, index, size)
+
+                s.store_a.read_chunk = read
+                s.run()
+                self.assertFalse(s.a.ok)
+                self.assertIn("읽을 수 없음", s.a.detail)
+                self.assertFalse(s.b.ok)  # CANCEL을 받음
+                self.assertEqual(s.store_b.parts, {})
+
+    def test_source_unreadable_on_resend(self):
+        s = secure(drop=drop_nth(MsgType.DATA, seq=0))
+        real = s.store_a.read_chunk
+        seen = set()
+
+        def read(path, index, size):
+            if index in seen:
+                raise OSError("USB가 뽑힘")
+            seen.add(index)
+            return real(path, index, size)
+
+        s.store_a.read_chunk = read
+        s.run()
+        self.assertFalse(s.a.ok)
+        self.assertIn("읽을 수 없음", s.a.detail)
 
 
 if __name__ == "__main__":

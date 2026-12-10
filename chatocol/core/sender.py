@@ -28,7 +28,9 @@ ACK_TIMEOUT = 0.5
 MAX_RETRIES = 5
 OFFER_INTERVAL = 1.0
 ACCEPT_TIMEOUT = 60.0
-WINDOW = 16  # 확인(ACK)을 기다리지 않고 한꺼번에 보내는 최대 조각 수
+# 확인(ACK)을 기다리지 않고 한꺼번에 보내는 최대 조각 수.
+# 와이파이 실측(2026-12-10): 16 → 약 1.7MB/s, 64 → 약 3MB/s. 128 이상은 빨라지지 않고 재전송이 생김
+WINDOW = 64
 
 
 def chunk_size_for(max_payload: int) -> int:
@@ -171,9 +173,12 @@ class Sender:
             self.state = SenderState.ENDING
             return [self._end()]
         actions: list[Action] = []
-        while self._next < min(self.offer.chunk_count, self._base + self.window):
-            actions.append(self._data(self._next))
-            self._next += 1
+        try:
+            while self._next < min(self.offer.chunk_count, self._base + self.window):
+                actions.append(self._data(self._next))
+                self._next += 1
+        except OSError as e:
+            return self._read_failed(e)
         return actions
 
     def _resend(self, now: float) -> list[Action]:
@@ -181,7 +186,14 @@ class Sender:
         self._retry_at = now + ACK_TIMEOUT
         if self.state is SenderState.ENDING:
             return [self._end()]
-        return [self._data(i) for i in range(self._base, self._next)]
+        try:
+            return [self._data(i) for i in range(self._base, self._next)]
+        except OSError as e:
+            return self._read_failed(e)
+
+    def _read_failed(self, e: OSError) -> list[Action]:
+        """보내는 중에 파일을 읽을 수 없게 됨 (USB 분리 등): 상대에게 알리고 끝낸다."""
+        return list(self.abort(Reason.OTHER, f"파일을 읽을 수 없음: {e}"))
 
     def _data(self, index: int) -> Send:
         chunk = self.store.read_chunk(self.path, index, self.offer.chunk_size)

@@ -129,7 +129,11 @@ def send(
     except BadName as e:
         print(f"[보내기] 상대가 받을 수 없는 이름입니다: {e}")
         return 2
-    plain = Sender(store, path, name, to_mac, secrets.randbits(32), transport.max_payload)
+    try:
+        plain = Sender(store, path, name, to_mac, secrets.randbits(32), transport.max_payload)
+    except OSError as e:
+        print(f"[보내기] 파일을 읽을 수 없습니다: {e}")
+        return 2
     sender = SecureSender(plain, identity, peers)
     o = sender.offer
     print(f"[보내기] {name} ({size_text(o.file_size)}, 조각 {o.chunk_count}개 x {o.chunk_size}B) -> {mac_text(to_mac)}")

@@ -6,6 +6,7 @@ from chatocol.core.crypto import (
 )
 from chatocol.core.dissect import Dissector
 from chatocol.core.header import Header, MsgType, decode, encode
+from chatocol.core.sender import WINDOW
 
 SID = 0x1234ABCD
 
@@ -120,9 +121,9 @@ class ChannelTest(unittest.TestCase):
 
     def test_very_old_chunk_cannot_be_sealed_again(self):
         a, _ = connect()
-        for i in range(200):
+        for i in range(600):
             a.seal(Header(MsgType.DATA, SID, i), b"x")
-        a.seal(Header(MsgType.DATA, SID, 190), b"x")  # 창 안의 재전송은 된다
+        a.seal(Header(MsgType.DATA, SID, 600 - WINDOW), b"x")  # 창 안의 재전송은 된다
         with self.assertRaises(NonceReuse):
             a.seal(Header(MsgType.DATA, SID, 0), b"x")
 

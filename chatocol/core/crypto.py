@@ -31,7 +31,7 @@ FINGERPRINT_BYTES = 12
 _INIT_LABEL = b"chatocol-v1 init"
 _RESP_LABEL = b"chatocol-v1 resp"
 _KDF_INFO = b"chatocol v1 keys"
-_DATA_MEMORY = 64  # 재전송을 허용하는 최근 DATA 조각 수 (보내는 창 16보다 커야 함)
+_DATA_MEMORY = 256  # 재전송을 허용하는 최근 DATA 조각 수 (보내는 창 64보다 커야 함)
 
 
 class CryptoError(DiscardFrame):
