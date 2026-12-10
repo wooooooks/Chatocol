@@ -1,7 +1,7 @@
 """받는 쪽(B) 상태 기계 (명세서 5장, 6장). sans-IO.
 
     [대기] ─OFFER─▶ [ASKING] ─수락─▶ [RECEIVING] ─END─▶ 결과 END_ACK ─▶ [대기]
-                       │ 거절/30초                   │ 10초 무응답이면 .part 삭제
+                       │ 거절/60초                   │ 10초 무응답이면 .part 삭제
                        ▼
                     REJECT
 
@@ -28,7 +28,7 @@ from .header import HEADER_LEN, DiscardFrame, Header, MsgType, Reason, decode, e
 from .messages import BadOffer, Offer, decode_offer, decode_reason, encode_reason
 from .ports import FileStore
 
-USER_TIMEOUT = 30.0
+USER_TIMEOUT = 60.0  # 처음 만난 상대의 번호를 비교하는 시간 포함
 IDLE_TIMEOUT = 10.0
 REMEMBER_TIME = 10.0
 
@@ -76,6 +76,12 @@ class Receiver:
         self.remember_time = remember_time
         self.active: _Active | None = None
         self._remembered: dict[int, _Memory] = {}
+
+    def knows(self, session_id: int) -> bool:
+        """진행 중이거나 아직 기억하는 세션인가 (잠금 층이 키를 버려도 되는지 판단)."""
+        if self.active and self.active.session_id == session_id:
+            return True
+        return session_id in self._remembered
 
     # ----- 사건 -----
 

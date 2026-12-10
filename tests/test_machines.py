@@ -44,10 +44,10 @@ class SenderRules(unittest.TestCase):
     def accept(self):
         return self.s.handle_frame(B, frame(MsgType.ACCEPT), 0.1)
 
-    def test_offer_resent_every_second_until_30s(self):
+    def test_offer_resent_every_second_until_60s(self):
         resent = [sent(self.s.handle_timeout(t)) for t in (1.0, 2.0, 3.0)]
         self.assertEqual(resent, [[(MsgType.OFFER, 0, None)]] * 3)
-        result = self.s.handle_timeout(30.0)
+        result = self.s.handle_timeout(60.0)
         self.assertIsInstance(result[0], Finished)
         self.assertFalse(result[0].ok)
 
@@ -207,8 +207,8 @@ class ReceiverRules(unittest.TestCase):
 
     def test_answer_after_timeout_ignored(self):
         self.offer()
-        self.r.handle_timeout(30.0)
-        self.assertEqual(self.r.answer(SID, True, 31.0), [])
+        self.r.handle_timeout(60.0)
+        self.assertEqual(self.r.answer(SID, True, 61.0), [])
         self.assertEqual(self.store.parts, {})
 
     def test_cancel_cleans_up_without_reply(self):
@@ -231,7 +231,7 @@ class ReceiverRules(unittest.TestCase):
     def test_next_timeout(self):
         self.assertIsNone(self.r.next_timeout())
         self.offer(now=2.0)
-        self.assertEqual(self.r.next_timeout(), 32.0)
+        self.assertEqual(self.r.next_timeout(), 62.0)
         self.r.answer(SID, True, 3.0)
         self.assertEqual(self.r.next_timeout(), 13.0)
 

@@ -30,6 +30,18 @@ class AskUser:
     src: bytes
     name: str  # 검사를 마친 안전한 이름
     file_size: int
+    safety: tuple[str, ...] = ()  # 처음 만난 상대면 비교할 번호 두 줄 (명세서 9-6)
+    key_changed: bool = False  # 전에 확인한 상대의 키가 바뀜
+
+
+@dataclass(frozen=True)
+class AskTrust:
+    """보내는 쪽: 처음 만난 상대의 번호가 맞는지 사용자에게 묻기."""
+
+    session_id: int
+    peer: bytes
+    safety: tuple[str, ...]
+    key_changed: bool
 
 
 @dataclass(frozen=True)
@@ -46,4 +58,4 @@ class Log:
     text: str
 
 
-Action = Union[Send, AskUser, Finished, Log]
+Action = Union[Send, AskUser, AskTrust, Finished, Log]

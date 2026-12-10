@@ -7,11 +7,13 @@ from __future__ import annotations
 
 import random
 
-from chatocol.core.actions import AskUser, Finished, Log, Send
+from chatocol.core.actions import AskTrust, AskUser, Finished, Log, Send
+from chatocol.core.crypto import Identity
 from chatocol.core.header import MsgType
 from chatocol.core.receiver import Receiver
+from chatocol.core.secure import SecureReceiver, SecureSender
 from chatocol.core.sender import Sender
-from chatocol.storage.memory import MemoryStore
+from chatocol.storage.memory import MemoryPeers, MemoryStore
 from chatocol.transport.fake import FakeNetwork
 
 A = bytes.fromhex("aaaaaaaaaaaa")
@@ -32,6 +34,8 @@ class Sim:
         a_max: int = 1500,
         b_max: int = 1500,
         store_b: MemoryStore | None = None,
+        secure: bool = False,  # 잠금 층을 씌운다
+        trust: bool = True,  # A가 번호 질문에 하는 답
     ) -> None:
         self.content = content
         self.net = FakeNetwork(drop, mutate)
@@ -41,6 +45,13 @@ class Sim:
         self.store_b = store_b or MemoryStore()
         self.sender = Sender(self.store_a, "src", name, B, SID, a_max)
         self.receiver = Receiver(self.store_b, b_max)
+        self.peers_a, self.peers_b = MemoryPeers(), MemoryPeers()
+        self.id_a, self.id_b = Identity.generate(), Identity.generate()
+        if secure:
+            self.sender = SecureSender(self.sender, self.id_a, self.peers_a)
+            self.receiver = SecureReceiver(self.receiver, self.id_b, self.peers_b)
+        self.trust = trust
+        self.trust_asks: list[AskTrust] = []
         self.user = user
         self.user_delay = user_delay
         self.now = 0.0
@@ -79,6 +90,9 @@ class Sim:
         for act in actions:
             if isinstance(act, Send):
                 transport.send(act.dst, act.payload)
+            elif isinstance(act, AskTrust):
+                self.trust_asks.append(act)
+                self._apply(self.sender.answer_trust(self.trust, self.now), transport)
             elif isinstance(act, AskUser):
                 self.asks.append(act)
                 if self.user is not None:

@@ -66,10 +66,15 @@ def main(argv: list[str] | None = None) -> int:
         finally:
             capture.close()
 
+    from chatocol.core.crypto import Identity
+    from chatocol.storage.keys import KeyStore
+
     try:
         to_mac = mac_bytes(args.to) if args.cmd == "send" else None
+        keys = KeyStore()  # 사용자 폴더의 .chatocol
+        identity = Identity(keys.load_or_create_identity(lambda: Identity.generate().private_bytes()))
         transport = NpcapTransport(args.mac)
-    except (RuntimeError, ValueError) as e:
+    except (RuntimeError, ValueError, OSError) as e:
         print(f"[오류] {e}")
         return 2
 
@@ -77,12 +82,14 @@ def main(argv: list[str] | None = None) -> int:
         if args.cmd == "send":
             store = DiskStore()
             try:
-                return cli.send(transport, store, args.file, to_mac)
+                return cli.send(transport, store, args.file, to_mac, identity, keys)
             finally:
                 store.close()
         store = DiskStore(args.dir)
         try:
-            return cli.receive(transport, store, args.dir, auto_accept=args.yes, once=args.once)
+            return cli.receive(
+                transport, store, args.dir, identity, keys, auto_accept=args.yes, once=args.once
+            )
         finally:
             store.close()
     finally:

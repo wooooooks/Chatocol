@@ -12,7 +12,7 @@ from __future__ import annotations
 import time
 from typing import Callable, Optional
 
-from chatocol.core.actions import Action, AskUser, Finished, Log, Send
+from chatocol.core.actions import Action, AskTrust, AskUser, Finished, Log, Send
 from chatocol.core.ports import Transport
 from chatocol.core.receiver import Phase, Receiver
 from chatocol.core.sender import Sender
@@ -35,17 +35,29 @@ def run_send(
     *,
     report: Report = print,
     progress: Callable[[Sender], None] | None = None,
+    ask_trust: Callable[[AskTrust], None] | None = None,
+    poll_trust: Callable[[], Optional[bool]] | None = None,
     clock: Clock = time.monotonic,
 ) -> Finished:
-    """파일 하나를 보내고 결과를 돌려준다. Ctrl+C면 CANCEL을 보내고 끝낸다."""
+    """파일 하나를 보내고 결과를 돌려준다. Ctrl+C면 CANCEL을 보내고 끝낸다.
+
+    ask_trust / poll_trust: 처음 만난 상대의 번호를 확인받을 때 쓴다 (암호화할 때).
+    """
     actions = sender.start(clock())
     try:
         while True:
+            for act in actions:
+                if isinstance(act, AskTrust) and ask_trust:
+                    ask_trust(act)
             _apply(actions, transport, report)
             if sender.result is not None:
                 return sender.result
             if progress:
                 progress(sender)
+            answer = poll_trust() if poll_trust else None
+            if answer is not None:
+                actions = sender.answer_trust(answer, clock())
+                continue
             actions = _step(sender, transport, clock)
     except KeyboardInterrupt:
         _apply(sender.cancel(clock()), transport, report)

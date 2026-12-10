@@ -3,7 +3,7 @@
     [OFFERING] ─ACCEPT─▶ [SENDING] ─마지막 ACK─▶ [ENDING] ─END_ACK─▶ [DONE]
        │ 1초마다 OFFER 재전송     │ 확인 없이 WINDOW개까지 먼저 보냄 (Go-Back-N)
        │                          │ 500ms 동안 진전이 없으면 미확인 조각 전부 재전송, 5번 넘으면 실패
-       │ 30초 지나면 실패
+       │ 60초 지나면 실패
        └ REJECT ─▶ [DONE]
 
 사용 예 (실행 루프):
@@ -27,7 +27,7 @@ AEAD_TAG_LEN = 16  # 암호화 단계에서 붙을 인증 태그 자리
 ACK_TIMEOUT = 0.5
 MAX_RETRIES = 5
 OFFER_INTERVAL = 1.0
-ACCEPT_TIMEOUT = 30.0
+ACCEPT_TIMEOUT = 60.0
 WINDOW = 16  # 확인(ACK)을 기다리지 않고 한꺼번에 보내는 최대 조각 수
 
 
@@ -153,6 +153,13 @@ class Sender:
             return []
         cancel = self._send(MsgType.CANCEL, body=encode_reason(Reason.USER))
         return [cancel, *self._finish(False, Reason.USER, "사용자가 취소함")]
+
+    def abort(self, reason: Reason, detail: str) -> tuple[Send, Finished]:
+        """보내는 쪽 문제로 중단: (상대에게 보낼 CANCEL, 결과)."""
+        cancel = self._send(MsgType.CANCEL, body=encode_reason(reason))
+        self._finish(False, reason, detail)
+        assert self.result is not None
+        return cancel, self.result
 
     # ----- 내부 -----
 

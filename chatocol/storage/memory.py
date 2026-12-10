@@ -50,3 +50,16 @@ class MemoryStore:
     def _joined(self, name: str) -> bytes:
         _, chunks = self.parts[name]
         return b"".join(chunks[i] for i in sorted(chunks))
+
+
+class MemoryPeers:
+    """테스트용 상대 목록."""
+
+    def __init__(self) -> None:
+        self.keys: dict[bytes, bytes] = {}
+
+    def peer_key(self, mac: bytes):
+        return self.keys.get(mac)
+
+    def trust(self, mac: bytes, public: bytes) -> None:
+        self.keys[mac] = public

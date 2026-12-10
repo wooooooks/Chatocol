@@ -24,6 +24,16 @@ class Transport(Protocol):
         """(src_mac, payload)를 반환한다. 시간 안에 못 받으면 None."""
 
 
+class PeerStore(Protocol):
+    """번호를 확인한 상대의 신원 공개키 목록."""
+
+    def peer_key(self, mac: bytes) -> Optional[bytes]:
+        """이 MAC으로 전에 확인한 키. 처음이면 None."""
+
+    def trust(self, mac: bytes, public: bytes) -> None:
+        """확인한 상대를 저장한다."""
+
+
 class FileStore(Protocol):
     """받은 파일을 저장하고 보낼 파일을 읽는 저장소.
 

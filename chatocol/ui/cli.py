@@ -12,11 +12,13 @@ import threading
 import time
 from typing import Optional
 
-from chatocol.core.actions import AskUser, Finished
+from chatocol.core.actions import AskTrust, AskUser, Finished
+from chatocol.core.crypto import Identity
 from chatocol.core.filename import BadName, clean_name
 from chatocol.core.header import Reason
-from chatocol.core.ports import FileStore, Transport
-from chatocol.core.receiver import Receiver
+from chatocol.core.ports import FileStore, PeerStore, Transport
+from chatocol.core.receiver import USER_TIMEOUT, Receiver
+from chatocol.core.secure import SecureReceiver, SecureSender
 from chatocol.core.sender import ACCEPT_TIMEOUT, Sender
 
 from .runner import run_receive, run_send
@@ -77,9 +79,47 @@ class _Progress:
             print()
 
 
+class _Lines:
+    """입력은 별도 스레드가 한 줄씩 읽어 큐에 넣는다.
+
+    input()을 기다리는 동안에도 실행 루프는 계속 돌아야 한다.
+    """
+
+    def __init__(self) -> None:
+        self._lines: queue.Queue[str] = queue.Queue()
+        threading.Thread(target=self._read, daemon=True).start()
+
+    def _read(self) -> None:
+        for line in sys.stdin:
+            self._lines.put(line.strip().lower())
+
+    def get(self) -> Optional[str]:
+        try:
+            return self._lines.get_nowait()
+        except queue.Empty:
+            return None
+
+    def clear(self) -> None:
+        while self.get() is not None:
+            pass
+
+
+def _print_safety(lines: tuple[str, ...], key_changed: bool) -> None:
+    if key_changed:
+        print("\n!!! 경고: 전에 확인한 상대의 키가 바뀌었습니다. 다른 사람이 흉내 내는 것일 수 있습니다.")
+        print("!!! 상대가 Chatocol을 새로 설치한 게 아니라면 n 을 누르세요.")
+    else:
+        print("\n[확인] 처음 만난 상대입니다.")
+    print("       상대 화면의 번호와 똑같은지 직접 보거나 말로 확인하세요.")
+    for line in lines:
+        print(f"           {line}")
+
+
 # ----- 보내기 -----
 
-def send(transport: Transport, store: FileStore, path: str, to_mac: bytes) -> int:
+def send(
+    transport: Transport, store: FileStore, path: str, to_mac: bytes, identity: Identity, peers: PeerStore
+) -> int:
     if not os.path.isfile(path):
         print(f"[보내기] 파일이 없습니다: {path}")
         return 2
@@ -89,13 +129,30 @@ def send(transport: Transport, store: FileStore, path: str, to_mac: bytes) -> in
     except BadName as e:
         print(f"[보내기] 상대가 받을 수 없는 이름입니다: {e}")
         return 2
-    sender = Sender(store, path, name, to_mac, secrets.randbits(32), transport.max_payload)
+    plain = Sender(store, path, name, to_mac, secrets.randbits(32), transport.max_payload)
+    sender = SecureSender(plain, identity, peers)
     o = sender.offer
     print(f"[보내기] {name} ({size_text(o.file_size)}, 조각 {o.chunk_count}개 x {o.chunk_size}B) -> {mac_text(to_mac)}")
-    print(f"[보내기] 상대의 수락을 기다리는 중... (최대 {ACCEPT_TIMEOUT:.0f}초, Ctrl+C로 취소)")
+    print(f"[보내기] 연결하고 상대의 수락을 기다리는 중... (최대 {ACCEPT_TIMEOUT:.0f}초, Ctrl+C로 취소)")
+    lines: list[_Lines] = []  # 번호를 물어볼 때만 입력을 읽기 시작한다
+
+    def ask_trust(act: AskTrust) -> None:
+        _print_safety(act.safety, act.key_changed)
+        print("번호가 같나요? [y/N]: ", end="", flush=True)
+        lines.append(_Lines())
+
+    def poll_trust() -> Optional[bool]:
+        line = lines[0].get() if lines else None
+        if line is None:
+            return None
+        lines.clear()
+        return line in YES
 
     bar = _Progress(o.chunk_count, o.chunk_size, o.file_size)
-    result = run_send(sender, transport, report=print, progress=lambda s: bar.show(s.acked_chunks, "보냄"))
+    result = run_send(
+        sender, transport, report=print, progress=lambda s: s.acked_chunks and bar.show(s.acked_chunks, "보냄"),
+        ask_trust=ask_trust, poll_trust=poll_trust,
+    )
     bar.end()
     if result.ok:
         secs = time.monotonic() - bar.start
@@ -108,43 +165,43 @@ def send(transport: Transport, store: FileStore, path: str, to_mac: bytes) -> in
 # ----- 받기 -----
 
 class ConsoleAsker:
-    """수락 질문. 입력은 별도 스레드가 한 줄씩 읽어 큐에 넣는다.
+    """수락 질문. 답을 기다리는 동안에도 실행 루프는 계속 돈다
+    (다시 온 OFFER에 응답, 시간 초과 처리).
 
-    input()을 기다리는 동안에도 실행 루프는 계속 돌아야 한다
-    (다시 온 OFFER에 응답, 30초 시간 초과 처리).
+    --yes(자동 수락)여도 처음 만난 상대는 반드시 사람에게 묻는다.
     """
 
     def __init__(self, auto_accept: bool = False) -> None:
         self.auto_accept = auto_accept
         self.pending: Optional[AskUser] = None
-        self._lines: queue.Queue[str] = queue.Queue()
-        if not auto_accept:
-            threading.Thread(target=self._read_stdin, daemon=True).start()
-
-    def _read_stdin(self) -> None:
-        for line in sys.stdin:
-            self._lines.put(line.strip().lower())
+        self._lines: Optional[_Lines] = None if auto_accept else _Lines()
 
     def ask(self, act: AskUser) -> None:
         self.pending = act
         print(f"\n[받기] {mac_text(act.src)} 에서 파일을 보내려고 합니다: {act.name} ({size_text(act.file_size)})")
-        if self.auto_accept:
+        if act.safety:
+            _print_safety(act.safety, act.key_changed)
+            question = "번호가 같고, 파일을 받을까요?"
+        elif self.auto_accept:
             print("[받기] --yes 옵션으로 자동 수락합니다.")
+            return
         else:
-            print("[받기] 받을까요? [y/N] (30초 안에 답하지 않으면 거절): ", end="", flush=True)
+            question = "받을까요?"
+        self._lines = self._lines or _Lines()
+        print(f"[받기] {question} [y/N] ({USER_TIMEOUT:.0f}초 안에 답하지 않으면 거절): ", end="", flush=True)
 
     def poll(self) -> Optional[tuple[int, bool]]:
         if self.pending is None:
-            while not self._lines.empty():  # 질문이 없을 때 친 글자는 버린다
-                self._lines.get_nowait()
+            if self._lines:
+                self._lines.clear()  # 질문이 없을 때 친 글자는 버린다
             return None
-        if self.auto_accept:
+        if self.auto_accept and not self.pending.safety:
             answer = (self.pending.session_id, True)
         else:
-            try:
-                answer = (self.pending.session_id, self._lines.get_nowait() in YES)
-            except queue.Empty:
+            line = self._lines.get() if self._lines else None
+            if line is None:
                 return None
+            answer = (self.pending.session_id, line in YES)
         self.pending = None
         return answer
 
@@ -154,13 +211,14 @@ class ConsoleAsker:
 
 
 def receive(
-    transport: Transport, store: FileStore, recv_dir: str, *, auto_accept: bool = False, once: bool = False
+    transport: Transport, store: FileStore, recv_dir: str, identity: Identity, peers: PeerStore,
+    *, auto_accept: bool = False, once: bool = False,
 ) -> int:
-    receiver = Receiver(store, transport.max_payload)
+    receiver = SecureReceiver(Receiver(store, transport.max_payload), identity, peers)
     asker = ConsoleAsker(auto_accept)
     bars: dict[int, _Progress] = {}
 
-    def progress(r: Receiver) -> None:
+    def progress(r: SecureReceiver) -> None:
         a = r.active
         assert a is not None
         bar = bars.setdefault(a.session_id, _Progress(a.offer.chunk_count, a.offer.chunk_size, a.offer.file_size))
