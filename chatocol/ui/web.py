@@ -19,10 +19,11 @@ from chatocol.core.discovery import clean_name_text
 from chatocol.core.receiver import Phase
 
 from .cli import size_text
-from .notify import alert
+from .notify import alert, own_taskbar_group, set_icon
 from .window import WindowChat
 
 PAGE = Path(__file__).with_name("chat_window.html")
+ICON = Path(__file__).with_name("chatocol.ico")
 
 
 def question_data(act, name_of) -> dict | None:
@@ -364,6 +365,7 @@ def create(chat: WindowChat, my_name: str, settings=None, packets=None,
            history=None) -> tuple[Api, threading.Thread]:
     """창과 대화 스레드를 만든다. webview.start()를 부르면 창이 뜬다."""
     api = Api(chat, my_name, settings, packets, history)
+    own_taskbar_group()
     api._window = webview.create_window(
         f"Chatocol - {my_name}", html=PAGE.read_text(encoding="utf-8"), js_api=api,
         width=860, height=640, min_size=(620, 460),
@@ -371,6 +373,7 @@ def create(chat: WindowChat, my_name: str, settings=None, packets=None,
     )
     api._window.events.closing += lambda: api._stop.set()
     api._window.events.loaded += lambda: _accept_drops(api)
+    api._window.events.shown += lambda: set_icon(f"Chatocol - {api._name}", str(ICON))
     return api, threading.Thread(target=api._work, daemon=True)
 
 
