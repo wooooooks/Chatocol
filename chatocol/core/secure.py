@@ -12,6 +12,7 @@ from dataclasses import dataclass, replace
 
 from .actions import Action, AskTrust, AskUser, Finished, Log, Send
 from .crypto import Channel, CryptoError, Handshake, Identity, NonceReuse, respond, safety_lines
+from .discovery import hello_ack
 from .header import FLAG_ENCRYPTED, DiscardFrame, Header, MsgType, Reason, decode, encode
 from .messages import decode_reason, encode_reason
 from .ports import PeerStore
@@ -196,7 +197,8 @@ class _Session:
 class SecureReceiver:
     """받는 쪽: 키 교환에 답하고, 세션마다 채널을 두고, 안쪽 Receiver와 주고받는다."""
 
-    def __init__(self, receiver: Receiver, identity: Identity, peers: PeerStore) -> None:
+    def __init__(self, receiver: Receiver, identity: Identity, peers: PeerStore, name: str = "") -> None:
+        self.name = name  # 상대 찾기(HELLO)에 답할 때 알려 주는 이름
         self.inner = receiver
         self.identity = identity
         self.peers = peers
@@ -224,6 +226,8 @@ class SecureReceiver:
         self._cleanup(now)
         try:
             h, body = decode(payload)
+            if h.msg_type is MsgType.HELLO:
+                return [Send(src, hello_ack(h.session_id, self.name))]
             if h.msg_type is MsgType.KEY_INIT:
                 return self._on_key_init(src, h.session_id, body, now)
             session = self._sessions.get(h.session_id)

@@ -8,6 +8,7 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 from typing import Optional
 
+from .discovery import clean_name_text
 from .header import HEADER_LEN, DiscardFrame, MsgType, Reason, decode
 from .messages import OFFER_FIXED_LEN, BadOffer, decode_offer, decode_reason
 
@@ -114,6 +115,13 @@ class Dissector:
         total: Optional[int] = self._totals.get(session)
         of_total = f" / 전체 {total}" if total is not None else ""
 
+        if t is MsgType.HELLO:
+            return "누구 있어?", False
+        if t is MsgType.HELLO_ACK:
+            name = clean_name_text(body.decode("utf-8", "replace"))
+            if body:
+                fields.append(Field("PC 이름", at, len(body), name))
+            return f"나 있어: {name}", False
         if t in (MsgType.KEY_INIT, MsgType.KEY_RESP):
             if len(body) == 128:
                 fields += [

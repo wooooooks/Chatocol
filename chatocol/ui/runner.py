@@ -9,10 +9,12 @@
 """
 from __future__ import annotations
 
+import secrets
 import time
 from typing import Callable, Optional
 
 from chatocol.core.actions import Action, AskTrust, AskUser, Finished, Log, Send
+from chatocol.core.discovery import BROADCAST, hello, read_hello_ack
 from chatocol.core.ports import Transport
 from chatocol.core.receiver import Phase, Receiver
 from chatocol.core.sender import Sender
@@ -27,6 +29,24 @@ def _wait_time(deadline: Optional[float], now: float) -> float:
     if deadline is None:
         return POLL
     return min(POLL, max(0.0, deadline - now))
+
+
+def find_peers(transport: Transport, seconds: float = 1.5, clock: Clock = time.monotonic) -> list[tuple[bytes, str]]:
+    """받기를 켜 둔 PC를 찾는다. (MAC, 이름) 목록. 잃어버릴 수 있어서 몇 번 외친다."""
+    session_id = secrets.randbits(32)
+    found: dict[bytes, str] = {}
+    end = clock() + seconds
+    next_hello = 0.0
+    while (now := clock()) < end:
+        if now >= next_hello:
+            transport.send(BROADCAST, hello(session_id))
+            next_hello = now + 0.5
+        got = transport.recv(min(POLL, end - now))
+        if got:
+            name = read_hello_ack(got[1], session_id)
+            if name is not None:
+                found[got[0]] = name
+    return sorted(found.items())
 
 
 def run_send(

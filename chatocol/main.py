@@ -5,14 +5,17 @@
 
 사용법 (프로젝트 폴더에서, 가상환경 python으로):
   python -m chatocol list
-  python -m chatocol recv --mac <내 MAC> [--dir received] [--once] [--yes]
-  python -m chatocol send --mac <내 MAC> --to <상대 MAC> <파일>
+  python -m chatocol recv [--dir received] [--once] [--yes] [--name 이름]
+  python -m chatocol send <파일>                 # 상대를 자동으로 찾아 고른다
+  (--mac <내 MAC>, --to <상대 MAC> 으로 직접 지정할 수도 있다)
+  윈도우: receive.bat 더블클릭 = 받기, send.bat 위에 파일 끌어다 놓기 = 보내기
   python -m chatocol view [--mac <내 MAC>]      # 관찰창 (주고받는 프레임 보기)
 MAC은 02-00-00-00-00-0B, 02:00:00:00:00:0b 둘 다 된다.
 """
 from __future__ import annotations
 
 import argparse
+import platform
 import sys
 
 
@@ -26,12 +29,13 @@ def main(argv: list[str] | None = None) -> int:
     sub.add_parser("list", help="네트워크 어댑터 목록")
 
     s = sub.add_parser("send", help="파일 보내기")
-    s.add_argument("--mac", required=True, help="이 PC 어댑터 MAC")
-    s.add_argument("--to", required=True, help="상대 MAC")
-    s.add_argument("file")
+    s.add_argument("--mac", help="이 PC 어댑터 MAC (생략하면 기본 어댑터)")
+    s.add_argument("--to", help="상대 MAC (생략하면 찾아서 고른다)")
+    s.add_argument("file", nargs="?", default="")
 
     r = sub.add_parser("recv", help="파일 받기")
-    r.add_argument("--mac", required=True, help="이 PC 어댑터 MAC")
+    r.add_argument("--mac", help="이 PC 어댑터 MAC (생략하면 기본 어댑터)")
+    r.add_argument("--name", default=platform.node(), help="상대 목록에 보일 이름 (기본: 컴퓨터 이름)")
     r.add_argument("--dir", default="received", help="저장 폴더 (기본: received)")
     r.add_argument("--once", action="store_true", help="한 건 받으면 종료")
     r.add_argument("--yes", action="store_true", help="묻지 않고 자동 수락 (테스트용)")
@@ -68,12 +72,13 @@ def main(argv: list[str] | None = None) -> int:
 
     from chatocol.core.crypto import Identity
     from chatocol.storage.keys import KeyStore
+    from chatocol.transport.capture import default_mac
 
     try:
-        to_mac = mac_bytes(args.to) if args.cmd == "send" else None
+        to_mac = mac_bytes(args.to) if args.cmd == "send" and args.to else None
         keys = KeyStore()  # 사용자 폴더의 .chatocol
         identity = Identity(keys.load_or_create_identity(lambda: Identity.generate().private_bytes()))
-        transport = NpcapTransport(args.mac)
+        transport = NpcapTransport(args.mac or default_mac())
     except (RuntimeError, ValueError, OSError) as e:
         print(f"[오류] {e}")
         return 2
@@ -88,7 +93,8 @@ def main(argv: list[str] | None = None) -> int:
         store = DiskStore(args.dir)
         try:
             return cli.receive(
-                transport, store, args.dir, identity, keys, auto_accept=args.yes, once=args.once
+                transport, store, args.dir, identity, keys,
+                auto_accept=args.yes, once=args.once, name=args.name,
             )
         finally:
             store.close()

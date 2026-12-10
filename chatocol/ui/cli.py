@@ -21,7 +21,7 @@ from chatocol.core.receiver import USER_TIMEOUT, Receiver
 from chatocol.core.secure import SecureReceiver, SecureSender
 from chatocol.core.sender import ACCEPT_TIMEOUT, Sender
 
-from .runner import run_receive, run_send
+from .runner import find_peers, run_receive, run_send
 
 YES = {"y", "yes", "ㅇ", "네", "예"}
 
@@ -117,9 +117,39 @@ def _print_safety(lines: tuple[str, ...], key_changed: bool) -> None:
 
 # ----- 보내기 -----
 
+def choose_peer(transport: Transport, peers: PeerStore) -> Optional[bytes]:
+    """받기를 켜 둔 PC를 찾아 사용자가 고르게 한다."""
+    print("[찾기] 받기를 켜 둔 PC를 찾는 중...")
+    found = find_peers(transport)
+    if not found:
+        print("[찾기] 찾지 못했습니다. 확인해 주세요:")
+        print("       1) 상대 PC에서 받기가 켜져 있는지")
+        print("       2) 두 PC가 같은 와이파이 공유기에 붙어 있는지")
+        return None
+    for i, (mac, name) in enumerate(found, 1):
+        known = "  (전에 연결함)" if peers.peer_key(mac) else ""
+        print(f"  {i}) {name}  [{mac_text(mac)}]{known}")
+    hint = " (엔터 = 1)" if len(found) == 1 else ""
+    try:
+        text = input(f"누구에게 보낼까요? 번호{hint}: ").strip()
+    except (EOFError, KeyboardInterrupt):
+        print()
+        return None
+    if not text and len(found) == 1:
+        return found[0][0]
+    if text.isdigit() and 1 <= int(text) <= len(found):
+        return found[int(text) - 1][0]
+    print("[찾기] 취소했습니다.")
+    return None
+
+
 def send(
-    transport: Transport, store: FileStore, path: str, to_mac: bytes, identity: Identity, peers: PeerStore
+    transport: Transport, store: FileStore, path: str, to_mac: Optional[bytes],
+    identity: Identity, peers: PeerStore,
 ) -> int:
+    if not path:
+        print("[보내기] 보낼 파일을 send.bat 아이콘 위에 끌어다 놓으세요.")
+        return 2
     if not os.path.isfile(path):
         print(f"[보내기] 파일이 없습니다: {path}")
         return 2
@@ -129,6 +159,10 @@ def send(
     except BadName as e:
         print(f"[보내기] 상대가 받을 수 없는 이름입니다: {e}")
         return 2
+    if to_mac is None:
+        to_mac = choose_peer(transport, peers)
+        if to_mac is None:
+            return 1
     try:
         plain = Sender(store, path, name, to_mac, secrets.randbits(32), transport.max_payload)
     except OSError as e:
@@ -216,9 +250,9 @@ class ConsoleAsker:
 
 def receive(
     transport: Transport, store: FileStore, recv_dir: str, identity: Identity, peers: PeerStore,
-    *, auto_accept: bool = False, once: bool = False,
+    *, auto_accept: bool = False, once: bool = False, name: str = "",
 ) -> int:
-    receiver = SecureReceiver(Receiver(store, transport.max_payload), identity, peers)
+    receiver = SecureReceiver(Receiver(store, transport.max_payload), identity, peers, name=name)
     asker = ConsoleAsker(auto_accept)
     bars: dict[int, _Progress] = {}
 
@@ -238,6 +272,8 @@ def receive(
         else:
             print(f"\n[받기] 실패: {f.detail} - {reason_text(f.reason)}")
 
+    if name:
+        print(f"[받기] 이 PC 이름: {name} (보내는 쪽 목록에 이렇게 보입니다)")
     print(f"[받기] 대기 중... 저장 폴더: {os.path.abspath(recv_dir)} (Ctrl+C로 종료)")
     results = run_receive(
         receiver, transport,

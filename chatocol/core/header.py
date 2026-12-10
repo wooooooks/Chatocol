@@ -42,6 +42,8 @@ class MsgType(IntEnum):
     CANCEL = 0x08
     KEY_INIT = 0x10
     KEY_RESP = 0x11
+    HELLO = 0x12
+    HELLO_ACK = 0x13
 
 
 class Reason(IntEnum):
