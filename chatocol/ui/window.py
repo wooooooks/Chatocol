@@ -12,12 +12,14 @@ import queue
 import threading
 import time
 import tkinter as tk
+from collections import deque
 from tkinter import filedialog, messagebox, ttk
 
 from chatocol.core.actions import AskUser
 from chatocol.core.discovery import BROADCAST, hello, read_hello_ack
 from chatocol.core.header import DiscardFrame, MsgType, decode
 from chatocol.core.receiver import Phase
+from chatocol.core.text import MAX_TEXT_BYTES
 
 from .chat import Chat
 from .cli import size_text
@@ -38,6 +40,15 @@ class WindowChat(Chat):
         self.hidden: set[bytes] = set()  # 내가 채팅방을 나간 상대
         self._online: dict[bytes, bool] = {}  # 바뀌는 순간을 알려 주려고 직전 상태를 기억
         self._next_presence = 0.0
+        # 화면의 메시지마다 번호(ref)를 붙여, 나중에 전달 결과를 그 메시지에 표시한다
+        self._ref = 0
+        self._text_refs: deque[int] = deque()  # 보내는 중인 글 (보내는 순서대로)
+        self._file_refs: deque[int] = deque()  # 보내는 중인 파일
+        self.later: dict[bytes, list[tuple[int, str]]] = {}  # 꺼진 상대에게 나중에 보낼 글
+
+    def _new_ref(self) -> int:
+        self._ref += 1
+        return self._ref
 
     def _note(self, text: str) -> None:
         # 누가 들어왔는지와 이름은 왼쪽 목록에 보이므로 대화창에는 쓰지 않는다
@@ -48,14 +59,29 @@ class WindowChat(Chat):
         self.unhide(src)  # 나간 상대가 말을 걸면 다시 보인다
         self.events.put(("text", src, text))
 
-    def on_file_note(self, peer, text):
-        if peer is None:
-            self.show(text)
-        else:
-            self.events.put(("filenote", peer, text.strip("()")))
-
     def on_text_sent(self, text, ok, detail):
-        self.events.put(("sent", ok, detail))
+        ref = self._text_refs.popleft() if self._text_refs else 0
+        self.events.put(("sent", ok, detail, ref))
+
+    # 파일 알림: ("file", 상대, 내가 보냄, 정보, 번호, 상태, 설명)
+
+    def on_file_queued(self, peer, path):
+        ref = self._new_ref()
+        self._file_refs.append(ref)
+        info = {"name": os.path.basename(path), "size": os.path.getsize(path), "path": os.path.abspath(path)}
+        self.events.put(("file", peer, True, info, ref, "sending", ""))
+
+    def on_file_sent(self, name, ok, detail):
+        ref = self._file_refs.popleft() if self._file_refs else 0
+        self.events.put(("sent", ok, detail, ref))
+
+    def on_file_received(self, offer, ok, path, detail):
+        if offer is None:
+            super().on_file_received(offer, ok, path, detail)
+            return
+        info = {"name": os.path.basename(path) if ok else offer.name, "size": offer.file_size,
+                "path": os.path.abspath(path) if ok else ""}
+        self.events.put(("file", offer.src, False, info, 0, "ok" if ok else "bad", detail))
 
     def on_question(self, act):
         if isinstance(act, AskUser):
@@ -64,6 +90,7 @@ class WindowChat(Chat):
     def leave(self, mac: bytes) -> None:
         """채팅방 나가기: 목록에서 빼고, 기록은 events를 받는 쪽이 지운다."""
         self.hidden.add(mac)
+        self.drop_later(mac)
         if self.target == mac:
             others = [m for m, seen in self.last_seen.items() if m not in self.hidden]
             self.target = max(others, key=self.last_seen.get, default=None)
@@ -113,6 +140,7 @@ class WindowChat(Chat):
             self._next_presence = now + PRESENCE_EVERY
         super().step(wait)
         self._watch_presence()
+        self._send_held()
 
     def _watch_presence(self) -> None:
         now = self.clock()
@@ -146,11 +174,36 @@ class WindowChat(Chat):
         # 상대는 3초마다 이름을 다시 묻기 때문에 곧 새 이름이 보인다
         self.receiver.name = name
 
+    def online(self, mac: bytes) -> bool:
+        return self.clock() - self.last_seen.get(mac, NEVER) < OFFLINE_AFTER
+
     def say(self, text: str) -> None:
-        if self.send_text(text):
-            self.events.put(("mine", self.target, text))
+        mac = self.target
+        # 꺼진 게 확실한 상대에게 쓴 글은 켜질 때까지 갖고 있는다
+        if mac in self.last_seen and not self.online(mac) and len(text.encode("utf-8")) <= MAX_TEXT_BYTES:
+            ref = self._new_ref()
+            self.hold(mac, text, ref)
+            self.events.put(("mine", mac, text, ref, "waiting"))
+        elif self.send_text(text):
+            ref = self._new_ref()
+            self._text_refs.append(ref)
+            self.events.put(("mine", self.target, text, ref, "sending"))
         else:
             self.events.put(("restore", text))
+
+    def hold(self, mac: bytes, text: str, ref: int) -> None:
+        self.later.setdefault(mac, []).append((ref, text))
+
+    def drop_later(self, mac: bytes) -> None:
+        """기록을 지우거나 방을 나가면 보내려고 갖고 있던 글도 버린다."""
+        self.later.pop(mac, None)
+
+    def _send_held(self) -> None:
+        for mac in [m for m in self.later if self.online(m)]:
+            for ref, text in self.later.pop(mac):
+                self.outbox.append((mac, text))
+                self._text_refs.append(ref)
+                self.events.put(("sending", ref))
 
     def select(self, mac: bytes) -> None:
         self.target = mac
@@ -318,8 +371,10 @@ class Window:
                 entry["ok"] = event[1]
             elif kind == "note":
                 self._add(self.target, "note", event[1].strip("()"))
-            elif kind in ("presence", "filenote"):
+            elif kind == "presence":
                 self._add(event[1], "note", event[2])
+            elif kind == "file":
+                self._add(event[1], "note", f"파일: {event[3]['name']}")
             elif kind == "restore" and not self.entry.get():
                 self.entry.insert(0, event[1])
             elif kind == "crash":

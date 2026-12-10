@@ -120,6 +120,22 @@ header .title svg { width: 11px; height: 11px; color: var(--muted); stroke-width
 .row.new.theirs .bubble { animation: receiveIn .42s cubic-bezier(.25, 1.25, .4, 1) both; transform-origin: bottom left; }
 .note.new, .stamp.new { animation: appear .4s ease both; }
 
+/* 파일 카드 */
+.bubble.filecard { display: flex; align-items: center; gap: 10px; padding: 9px 14px 9px 10px; cursor: pointer; user-select: none; transition: filter .2s; }
+.bubble.filecard:hover { filter: brightness(.94); }
+.fileicon { width: 36px; height: 36px; border-radius: 10px; display: grid; place-items: center; flex: none; background: var(--fill); }
+.mine .fileicon { background: rgba(255, 255, 255, .22); }
+.fileicon svg { width: 20px; height: 20px; }
+.fileinfo { min-width: 0; }
+.filename { font-weight: 600; font-size: 13.5px; overflow-wrap: anywhere; }
+.filesize { font-size: 11.5px; opacity: .7; }
+.row.mine .status.waiting { display: block; color: var(--blue); }
+.row.theirs .status.bad { display: block; color: var(--red); }
+
+/* 파일을 끌어올 때 */
+#dropzone { position: fixed; inset: 10px; z-index: 7; border: 2px dashed var(--blue); border-radius: 16px; background: var(--sheet); display: grid; place-items: center; font-size: 17px; font-weight: 600; color: var(--blue); pointer-events: none; animation: fade .15s ease both; }
+#dropzone[hidden] { display: none; }
+
 /* 상대가 없을 때 */
 .empty { margin: auto; text-align: center; color: var(--muted); animation: appear .6s ease both; }
 .empty svg { width: 52px; height: 52px; stroke-width: 1.1; margin-bottom: 12px; animation: breathe 2.8s ease-in-out infinite; }
@@ -263,6 +279,7 @@ footer { display: flex; align-items: center; gap: 10px; padding: 8px 16px 14px; 
     </div>
   </footer>
 </main>
+<div id="dropzone" hidden>여기에 놓으면 파일을 보내요</div>
 <div id="settings" hidden>
   <div class="panel">
     <div class="panel-top">
@@ -314,7 +331,7 @@ footer { display: flex; align-items: center; gap: 10px; padding: 8px 16px 14px; 
 // 남이 보낸 글·이름은 항상 textContent로만 넣는다 (HTML로 해석되지 않게)
 const $ = id => document.getElementById(id);
 const logs = {};        // 상대 → 메시지 목록
-const waiting = [];     // 전달 확인을 기다리는 내 글 (보낸 순서)
+const byRef = {};       // 전달 결과를 기다리는 메시지 (번호 → 메시지)
 const unread = {};
 const GAP = 5 * 60 * 1000;   // 이만큼 뜸했으면 시각을 다시 보여 준다
 let target = "", people = [], askId = null, drawnPeople = "", drawnHeader = "";
@@ -427,13 +444,41 @@ function headerButtons(peer) {
 function messageNode(m, fresh) {
   if (m.kind === "note") return el("div", "note" + (fresh ? " new" : ""), m.text);
   const row = el("div", `row ${m.kind}` + (fresh ? " new" : ""));
-  row.appendChild(el("div", "bubble", m.text));
+  row.appendChild(m.file ? fileCard(m.file) : el("div", "bubble", m.text));
   if (m.kind === "mine") {
-    const text = m.state === "sending" ? "보내는 중…" : m.state === "ok" ? "전달됨" : "전달 안 됨 · " + m.detail;
+    const text = { sending: "보내는 중…", waiting: "상대가 켜지면 보내요", ok: "전달됨" }[m.state]
+      || "전달 안 됨 · " + m.detail;
     row.appendChild(el("div", "status " + m.state, text));
+  } else if (m.state === "bad") {
+    row.appendChild(el("div", "status bad", "받기 실패 · " + m.detail));
   }
   m.node = row;
   return row;
+}
+
+// 파일 카드. 누르면 파일이 있는 폴더가 열린다
+function fileCard(file) {
+  const card = el("div", "bubble filecard"), icon = el("div", "fileicon"), info = el("div", "fileinfo");
+  icon.innerHTML = '<svg viewBox="0 0 24 24"><path d="M7 3h7l5 5v13H7a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2zM14 3v5h5"/></svg>';
+  info.append(el("div", "filename", file.name), el("div", "filesize", sizeText(file.size)));
+  card.append(icon, info);
+  if (file.path) {
+    card.title = "눌러서 폴더에서 보기\n" + file.path;
+    card.onclick = () => api().show_file(file.path);
+  }
+  return card;
+}
+
+// 이미 그려진 메시지의 상태가 바뀌면 다시 그린다
+function update(ref, state, detail) {
+  const m = byRef[ref];
+  if (!m) return;
+  m.state = state;
+  m.detail = detail;
+  if (state !== "sending" && state !== "waiting") delete byRef[ref];
+  const old = m.node;
+  if (old && old.isConnected) old.replaceWith(messageNode(m, false));
+  drawPeople();
 }
 
 // 메시지 하나를 붙인다. 오랜만이면 앞에 시각을 넣는다.
@@ -545,10 +590,19 @@ applyTheme();
 
 const handlers = {
   hello: e => { showName(e.name); showFolder(e.folder); showSound(e.sound); theme = e.theme; applyTheme(); },
-  history: e => { Object.assign(logs, e.logs); drawMessages(); drawPeople(); },
+  history: e => {
+    for (const list of Object.values(e.logs)) for (const m of list) if (m.ref) byRef[m.ref] = m;
+    Object.assign(logs, e.logs);
+    drawMessages(); drawPeople();
+  },
   folder: e => showFolder(e.path),
   presence: e => add(e.peer, { kind: "note", text: e.text }),
-  filenote: e => add(e.peer, { kind: "note", text: e.text }),
+  file: e => {
+    const m = { kind: e.mine ? "mine" : "theirs", text: e.file.name, file: e.file, state: e.state, detail: e.detail };
+    if (e.mine) byRef[e.ref] = m;
+    else if (target && e.peer !== target) unread[e.peer] = (unread[e.peer] || 0) + 1;
+    add(e.peer, m);
+  },
   state: e => {
     people = e.people;
     if (e.target !== target) {
@@ -566,18 +620,12 @@ const handlers = {
     add(e.peer, { kind: "theirs", text: e.text });
   },
   mine: e => {
-    const m = { kind: "mine", text: e.text, state: "sending" };
-    waiting.push(m);
+    const m = { kind: "mine", text: e.text, state: e.state };
+    byRef[e.ref] = m;
     add(e.peer, m);
   },
-  sent: e => {
-    const m = waiting.shift();
-    if (!m) return;
-    m.state = e.ok ? "ok" : "bad";
-    m.detail = e.detail;
-    const old = m.node;
-    if (old && old.isConnected) old.replaceWith(messageNode(m, false));
-  },
+  sending: e => update(e.ref, "sending", ""),
+  sent: e => update(e.ref, e.ok ? "ok" : "bad", e.detail),
   note: e => add(target, { kind: "note", text: e.text }),
   restore: e => { if (!$("input").value) { $("input").value = e.text; updateSend(); } },
   crash: e => add(target, { kind: "note", text: "문제가 생겨 멈췄습니다. 창을 닫고 다시 켜 주세요.\n" + e.text }),
@@ -606,6 +654,13 @@ $("input").addEventListener("compositionend", () => {
 $("input").addEventListener("input", updateSend);
 $("send").onclick = () => { send(); $("input").focus(); };
 $("file").onclick = () => api().pick_file();
+// 파일 끌어다 놓기: 경로를 읽고 보내는 일은 파이썬 쪽(web.py)에서 한다
+let dragDepth = 0;
+const hasFiles = e => [...e.dataTransfer.types].includes("Files");
+document.addEventListener("dragenter", e => { if (hasFiles(e)) { e.preventDefault(); dragDepth++; $("dropzone").hidden = false; } });
+document.addEventListener("dragover", e => { if (hasFiles(e)) e.preventDefault(); });
+document.addEventListener("dragleave", e => { if (hasFiles(e) && --dragDepth <= 0) { dragDepth = 0; $("dropzone").hidden = true; } });
+document.addEventListener("drop", e => { e.preventDefault(); dragDepth = 0; $("dropzone").hidden = true; });
 $("folder").onclick = () => api().open_folder();
 $("unhide").onclick = () => api().show_hidden();
 $("savedir").onclick = () => api().pick_folder();

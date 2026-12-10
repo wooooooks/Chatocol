@@ -32,6 +32,11 @@ class HistoryTest(unittest.TestCase):
         self.history.add("bb", "mine", "갔나?", 1000, "sending")
         self.assertEqual(self.history.load()[0][2][0]["state"], "bad")
 
+    def test_waiting_message_stays_waiting(self):
+        row = self.history.add("bb", "mine", "나중에", 1000, "waiting")
+        [message] = self.open().load()[0][2]
+        self.assertEqual((message["state"], message["id"]), ("waiting", row))
+
     def test_latest_conversation_comes_first(self):
         self.history.add("bb", "theirs", "1", 1)
         self.history.add("cc", "theirs", "2", 2)

@@ -7,9 +7,9 @@ from __future__ import annotations
 
 import json
 import os
+import subprocess
 import threading
 import time
-from collections import deque
 from pathlib import Path
 
 import webview
@@ -63,20 +63,38 @@ def state_event(chat: WindowChat) -> dict:
     }
 
 
+def saved_message(m: dict) -> dict:
+    """기록의 한 줄을 화면 모양으로. 파일은 정보가 JSON으로 들어 있다."""
+    if m["kind"] not in ("myfile", "theirfile"):
+        return m
+    try:
+        info = json.loads(m["text"])
+        name = info["name"]
+    except (ValueError, KeyError, TypeError):
+        return {**m, "kind": "note"}
+    return {**m, "kind": "mine" if m["kind"] == "myfile" else "theirs", "file": info, "text": name}
+
+
 def to_js(event: tuple) -> dict | None:
     """WindowChat이 큐에 넣은 일을 화면이 알아듣는 모양으로."""
     kind = event[0]
     if kind == "text":
         return {"type": "text", "peer": event[1].hex(), "text": event[2]}
     if kind == "mine":
-        return {"type": "mine", "peer": event[1].hex(), "text": event[2]}
+        return {"type": "mine", "peer": event[1].hex(), "text": event[2], "ref": event[3], "state": event[4]}
+    if kind == "sending":
+        return {"type": "sending", "ref": event[1]}
     if kind == "sent":
-        return {"type": "sent", "ok": event[1], "detail": event[2]}
+        return {"type": "sent", "ok": event[1], "detail": event[2], "ref": event[3]}
+    if kind == "file":
+        _, peer, mine, info, ref, state, detail = event
+        return {"type": "file", "peer": peer.hex(), "mine": mine, "file": info, "ref": ref,
+                "state": state, "detail": detail}
     if kind == "note":
         return {"type": "note", "text": event[1].strip("()")}
     if kind == "folder":
         return {"type": "folder", "path": event[1]}
-    if kind in ("presence", "filenote"):
+    if kind == "presence":
         return {"type": kind, "peer": event[1].hex(), "text": event[2]}
     if kind == "restore":
         return {"type": "restore", "text": event[1]}
@@ -89,7 +107,7 @@ class Api:
     def __init__(self, chat: WindowChat, my_name: str, settings=None, packets=None, history=None) -> None:
         self._chat = chat
         self._history = history
-        self._unconfirmed: deque = deque()  # 전달 확인을 기다리는 내 글의 기록 번호
+        self._rows: dict[int, int] = {}  # 전달 결과를 기다리는 메시지 번호 → 기록 번호
         self._saved_names: dict[str, str] = {}
         self._packets = packets
         self._settings = settings
@@ -173,6 +191,23 @@ class Api:
     def clear_history(self, peer):
         if self._history:
             self._history.clear(str(peer))
+        self._do(lambda: self._chat.drop_later(bytes.fromhex(peer)))
+
+    def show_file(self, path):
+        """파일이 있는 폴더를 열고 그 파일을 골라 준다. 받은 파일을 바로 실행하지는 않는다."""
+        path = os.path.normpath(str(path))
+        if os.path.isfile(path):
+            subprocess.Popen(["explorer", "/select,", path])
+        else:
+            self._do(lambda: self._chat.events.put(("note", "(파일을 찾을 수 없어요. 옮겼거나 지운 것 같아요)")))
+
+    def _dropped(self, event) -> None:
+        """창에 끌어다 놓은 파일들을 지금 상대에게 보낸다."""
+        for item in event.get("dataTransfer", {}).get("files", []):
+            path = item.get("pywebviewFullPath")
+            if path:
+                path = os.path.normpath(path)
+                self._do(lambda p=path: self._chat.send_file(p))
 
     def leave(self, peer):
         self._do(lambda: self._chat.leave(bytes.fromhex(peer)))
@@ -228,7 +263,15 @@ class Api:
             saved = [s for s in saved if bytes.fromhex(s[0]) not in self._chat.hidden]
         self._chat.restore([(bytes.fromhex(peer), name) for peer, name, _ in saved])
         self._saved_names = {peer: name for peer, name, _ in saved}
-        return {"type": "history", "logs": {peer: messages for peer, _, messages in saved}}
+        logs = {}
+        for peer, _, messages in saved:
+            logs[peer] = [saved_message(m) for m in messages]
+            for m in logs[peer]:
+                if m["state"] == "waiting":  # 지난번에 못 보낸 글은 이어서 기다린다
+                    m["ref"] = -m["id"]
+                    self._rows[m["ref"]] = m["id"]
+                    self._chat.hold(bytes.fromhex(peer), m["text"], m["ref"])
+        return {"type": "history", "logs": logs}
 
     def _record(self, event: tuple) -> None:
         if not self._history:
@@ -237,18 +280,28 @@ class Api:
         if kind == "text":
             self._save(event[1], "theirs", event[2], now)
         elif kind == "mine":
-            self._unconfirmed.append(self._save(event[1], "mine", event[2], now, "sending"))
-        elif kind == "sent" and self._unconfirmed:
-            message_id = self._unconfirmed.popleft()
-            if message_id is not None:
-                self._history.set_state(message_id, "ok" if event[1] else "bad", event[2])
+            self._remember_row(event[3], self._save(event[1], "mine", event[2], now, event[4]))
+        elif kind == "sending" and event[1] in self._rows:
+            self._history.set_state(self._rows[event[1]], "sending", "")
+        elif kind == "sent" and event[3] in self._rows:
+            self._history.set_state(self._rows.pop(event[3]), "ok" if event[1] else "bad", event[2])
+        elif kind == "file":
+            _, peer, mine, info, ref, state, detail = event
+            row = self._save(peer, "myfile" if mine else "theirfile",
+                             json.dumps(info, ensure_ascii=False), now, state)
+            if mine:
+                self._remember_row(ref, row)
+            elif row is not None and detail:
+                self._history.set_state(row, state, detail)
         elif kind == "left":
             self._history.clear(event[1].hex())
             self._history.hide(event[1].hex())
         elif kind == "unhide":
             self._history.unhide(event[1].hex())
-        elif kind == "filenote":
-            self._save(event[1], "note", event[2], now)
+
+    def _remember_row(self, ref: int, row) -> None:
+        if row is not None:
+            self._rows[ref] = row
 
     def _save(self, mac: bytes, kind: str, text: str, at: int, state: str = ""):
         peer, name = mac.hex(), self._chat.names.get(mac, "")
@@ -317,7 +370,14 @@ def create(chat: WindowChat, my_name: str, settings=None, packets=None,
         background_color="#000000" if settings and settings.theme() == "dark" else "#ffffff",
     )
     api._window.events.closing += lambda: api._stop.set()
+    api._window.events.loaded += lambda: _accept_drops(api)
     return api, threading.Thread(target=api._work, daemon=True)
+
+
+def _accept_drops(api: Api) -> None:
+    from webview.dom import DOMEventHandler
+
+    api._window.dom.document.events.drop += DOMEventHandler(api._dropped, True, True)
 
 
 def run_web(chat: WindowChat, my_name: str, settings=None, packets=None, history=None) -> int:

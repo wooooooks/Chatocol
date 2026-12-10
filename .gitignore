@@ -13,3 +13,7 @@ __pycache__/
 
 # 받은 파일 (chatocol recv 기본 저장 폴더)
 received/
+
+# exe 만들 때 생기는 것
+build/
+dist/

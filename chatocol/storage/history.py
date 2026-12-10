@@ -36,7 +36,7 @@ class History:
         self._db.executescript(_SCHEMA)
 
     def add(self, peer: str, kind: str, text: str, at: int, state: str = "") -> Optional[int]:
-        """kind는 "mine", "theirs", "note". at은 밀리초 단위 시각."""
+        """kind는 "mine", "theirs", "note", "myfile", "theirfile". at은 밀리초 단위 시각."""
         cursor = self._write(
             "INSERT INTO messages (peer, kind, text, state, detail, at) VALUES (?, ?, ?, ?, '', ?)",
             (peer, kind, text, state, at),
@@ -77,7 +77,7 @@ class History:
                 out = []
                 for peer, name in found:
                     rows = self._db.execute(
-                        "SELECT kind, text, state, detail, at FROM messages WHERE peer = ? ORDER BY id DESC LIMIT ?",
+                        "SELECT id, kind, text, state, detail, at FROM messages WHERE peer = ? ORDER BY id DESC LIMIT ?",
                         (peer, PER_PEER),
                     ).fetchall()
                     out.append((peer, name, [self._message(*row) for row in reversed(rows)]))
@@ -90,10 +90,10 @@ class History:
             self._db.close()
 
     @staticmethod
-    def _message(kind: str, text: str, state: str, detail: str, at: int) -> dict:
+    def _message(row_id: int, kind: str, text: str, state: str, detail: str, at: int) -> dict:
         if state == "sending":  # 전달 확인을 받기 전에 창을 닫았다
             state, detail = "bad", "확인하기 전에 종료됨"
-        return {"kind": kind, "text": text, "state": state, "detail": detail, "at": at}
+        return {"id": row_id, "kind": kind, "text": text, "state": state, "detail": detail, "at": at}
 
     def _write(self, sql: str, values: tuple):
         with self._lock:
