@@ -48,7 +48,7 @@ class _Active:
     deadline: float  # ASKING: 사용자 답 마감, RECEIVING: 무응답 정리 시각
     expected: int = 0  # 다음에 기다리는 조각 번호
     accept_frame: bytes = b""
-    # Stop-and-Wait라 조각이 항상 순서대로 쓰이므로 받으면서 해시를 이어 계산한다.
+    # 받는 쪽은 순서대로만 받아 쓰므로 받으면서 해시를 이어 계산한다.
     # END에서 .part 전체를 다시 읽으면 큰 파일은 몇 초가 걸려 A가 재전송 끝에 포기한다.
     hasher: "hashlib._Hash" = field(default_factory=hashlib.sha256)
 
@@ -188,7 +188,7 @@ class Receiver:
         if seq < a.expected:  # 이미 받은 조각: 쓰지 않고 ACK만 (ACK가 사라졌던 경우)
             return [ack]
         if seq > a.expected or seq >= a.offer.chunk_count:
-            return []  # Stop-and-Wait에서는 생기면 안 되는 경우
+            return []  # 앞 조각이 빠짐: 보내는 쪽이 다시 보낼 때까지 무시
         try:
             self.store.write_chunk(a.name, seq, body)
         except OSError as e:

@@ -70,9 +70,37 @@ class SenderRules(unittest.TestCase):
         t = 0.1
         for _ in range(5):
             t += 0.5
-            self.assertEqual(sent(self.s.handle_timeout(t)), [(MsgType.DATA, 0, None)])
+            self.assertEqual(sent(self.s.handle_timeout(t)), [(MsgType.DATA, 0, None), (MsgType.DATA, 1, None)])
         result = self.s.handle_timeout(t + 0.5)
         self.assertFalse(result[0].ok)
+
+    def windowed(self, chunks=10, window=3):
+        s = Sender(MemoryStore({"p": b"x" * 1400 * chunks}), "p", "f.txt", B, SID, 1500, window=window)
+        s.start(0.0)
+        return s, s.handle_frame(B, frame(MsgType.ACCEPT), 0.1)
+
+    def data_seqs(self, actions):
+        return [seq for t, seq, _ in sent(actions) if t is MsgType.DATA]
+
+    def test_window_sends_several_without_waiting(self):
+        s, first = self.windowed()
+        self.assertEqual(self.data_seqs(first), [0, 1, 2])
+        self.assertEqual(self.data_seqs(s.handle_frame(B, frame(MsgType.ACK, seq=0), 0.2)), [3])
+
+    def test_later_ack_confirms_earlier_chunks(self):
+        s, _ = self.windowed()  # ACK 0, 1이 사라지고 ACK 2만 도착
+        self.assertEqual(self.data_seqs(s.handle_frame(B, frame(MsgType.ACK, seq=2), 0.2)), [3, 4, 5])
+        self.assertEqual(s.acked_chunks, 3)
+
+    def test_ack_for_unsent_chunk_ignored(self):
+        s, _ = self.windowed()
+        self.assertEqual(s.handle_frame(B, frame(MsgType.ACK, seq=3), 0.2), [])
+        self.assertEqual(s.acked_chunks, 0)
+
+    def test_timeout_resends_all_unacked(self):
+        s, _ = self.windowed()
+        s.handle_frame(B, frame(MsgType.ACK, seq=0), 0.2)
+        self.assertEqual(self.data_seqs(s.handle_timeout(0.7)), [1, 2, 3])
 
     def test_ack_resets_retry_count(self):
         self.accept()

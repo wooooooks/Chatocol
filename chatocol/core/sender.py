@@ -1,7 +1,8 @@
 """보내는 쪽(A) 상태 기계 (명세서 5장, 6-1장). sans-IO.
 
     [OFFERING] ─ACCEPT─▶ [SENDING] ─마지막 ACK─▶ [ENDING] ─END_ACK─▶ [DONE]
-       │ 1초마다 OFFER 재전송     │ 500ms마다 재전송, 5번 넘으면 실패
+       │ 1초마다 OFFER 재전송     │ 확인 없이 WINDOW개까지 먼저 보냄 (Go-Back-N)
+       │                          │ 500ms 동안 진전이 없으면 미확인 조각 전부 재전송, 5번 넘으면 실패
        │ 30초 지나면 실패
        └ REJECT ─▶ [DONE]
 
@@ -27,6 +28,7 @@ ACK_TIMEOUT = 0.5
 MAX_RETRIES = 5
 OFFER_INTERVAL = 1.0
 ACCEPT_TIMEOUT = 30.0
+WINDOW = 16  # 확인(ACK)을 기다리지 않고 한꺼번에 보내는 최대 조각 수
 
 
 def chunk_size_for(max_payload: int) -> int:
@@ -54,6 +56,7 @@ class Sender:
         dst: bytes,
         session_id: int,
         max_payload: int,
+        window: int = WINDOW,
     ) -> None:
         self.store = store
         self.path = path
@@ -64,7 +67,9 @@ class Sender:
         self._offer_body = encode_offer(self.offer)  # 이름 길이 등 여기서 검사됨
         self.state = SenderState.READY
         self.result: Finished | None = None
-        self._index = 0  # 지금 보내는(ACK를 기다리는) 조각 번호
+        self.window = window
+        self._base = 0  # 아직 확인받지 못한 가장 앞 조각 번호
+        self._next = 0  # 아직 한 번도 보내지 않은 첫 조각 번호
         self._retries = 0
         self._retry_at = 0.0
         self._accept_deadline = 0.0
@@ -72,7 +77,7 @@ class Sender:
     @property
     def acked_chunks(self) -> int:
         """상대가 받았다고 확인한 조각 수 (진행률 표시용)."""
-        return self._index
+        return self._base
 
     # ----- 사건 -----
 
@@ -103,7 +108,7 @@ class Sender:
                 if self._retries >= MAX_RETRIES:
                     return self._finish(False, Reason.OTHER, "상대 응답 없음 (재전송 횟수 초과)")
                 self._retries += 1
-                return self._send_current(now)
+                return self._resend(now)
         return []
 
     def handle_frame(self, src: bytes, payload: bytes, now: float) -> list[Action]:
@@ -123,13 +128,15 @@ class Sender:
                 return self._finish(False, decode_reason(body), "상대가 거절함")
             if t is MsgType.ACCEPT:
                 self.state = SenderState.SENDING
-                self._index = 0
-                return self._next_or_end(now)
+                self._base = self._next = 0
+                return self._advance(now)
 
         elif self.state is SenderState.SENDING:
-            if t is MsgType.ACK and h.seq == self._index:  # 규칙 2: 다른 순번 ACK는 무시
-                self._index += 1
-                return self._next_or_end(now)
+            # 규칙 2: 확인을 기다리는 범위의 ACK만 받는다.
+            # 받는 쪽은 순서대로만 받으므로 ACK n은 n까지 모두 받았다는 뜻이다.
+            if t is MsgType.ACK and self._base <= h.seq < self._next:
+                self._base = h.seq + 1
+                return self._advance(now)
 
         elif self.state is SenderState.ENDING:
             if t is MsgType.END_ACK:
@@ -149,18 +156,32 @@ class Sender:
 
     # ----- 내부 -----
 
-    def _next_or_end(self, now: float) -> list[Action]:
-        if self._index >= self.offer.chunk_count:
-            self.state = SenderState.ENDING
+    def _advance(self, now: float) -> list[Action]:
+        """진전이 있을 때: 창에 빈 자리만큼 새 조각을 보내고, 다 확인받았으면 END."""
         self._retries = 0
-        return self._send_current(now)
+        self._retry_at = now + ACK_TIMEOUT
+        if self._base >= self.offer.chunk_count:
+            self.state = SenderState.ENDING
+            return [self._end()]
+        actions: list[Action] = []
+        while self._next < min(self.offer.chunk_count, self._base + self.window):
+            actions.append(self._data(self._next))
+            self._next += 1
+        return actions
 
-    def _send_current(self, now: float) -> list[Action]:
+    def _resend(self, now: float) -> list[Action]:
+        """시간 초과: 확인받지 못한 것을 다시 보낸다."""
         self._retry_at = now + ACK_TIMEOUT
         if self.state is SenderState.ENDING:
-            return [self._send(MsgType.END, seq=self.offer.chunk_count)]
-        chunk = self.store.read_chunk(self.path, self._index, self.offer.chunk_size)
-        return [self._send(MsgType.DATA, seq=self._index, body=chunk)]
+            return [self._end()]
+        return [self._data(i) for i in range(self._base, self._next)]
+
+    def _data(self, index: int) -> Send:
+        chunk = self.store.read_chunk(self.path, index, self.offer.chunk_size)
+        return self._send(MsgType.DATA, seq=index, body=chunk)
+
+    def _end(self) -> Send:
+        return self._send(MsgType.END, seq=self.offer.chunk_count)
 
     def _send(self, t: MsgType, seq: int = 0, body: bytes = b"") -> Send:
         return Send(self.dst, encode(Header(t, self.session_id, seq), body))
