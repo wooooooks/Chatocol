@@ -105,7 +105,8 @@ class Dissector:
             fields.append(Field("빈칸 채움", end, len(raw) - end, "이더넷 최소 길이를 맞추는 0"))
 
         key = (src, h.session_id, int(h.msg_type), h.seq)
-        resent = key in self._seen
+        # 접속 확인(HELLO)은 원래 몇 초마다 반복하는 것이라 재전송이 아니다
+        resent = key in self._seen and h.msg_type not in (MsgType.HELLO, MsgType.HELLO_ACK)
         self._seen.add(key)
         return Frame(time, raw, dst, src, h.msg_type.name, summary, fields, resent, problem)
 

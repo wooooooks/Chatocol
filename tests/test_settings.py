@@ -24,6 +24,13 @@ class SettingsTest(unittest.TestCase):
         settings.set_theme("pink")
         self.assertEqual(settings.theme(), "light")
 
+    def test_name_and_theme_are_kept_together(self):
+        settings = Settings(self.folder)
+        self.assertEqual(settings.name(), "")
+        settings.set_name("김대리")
+        settings.set_theme("dark")
+        self.assertEqual((Settings(self.folder).name(), Settings(self.folder).theme()), ("김대리", "dark"))
+
     def test_broken_file_falls_back_to_auto(self):
         for broken in ("{", "[]", '{"theme": 3}'):
             Path(self.folder, "settings.json").write_text(broken, encoding="utf-8")

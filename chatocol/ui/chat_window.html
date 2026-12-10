@@ -53,7 +53,13 @@ aside { width: 260px; flex: none; background: var(--side); border-right: 1px sol
 .person.on .badge { background: #fff; color: var(--blue); }
 .avatar { position: relative; width: 42px; height: 42px; border-radius: 50%; display: grid; place-items: center; color: #fff; font-weight: 600; font-size: 17px; flex: none; background: linear-gradient(#a7adbd, #868c9b); }
 .avatar.online::after { content: ""; position: absolute; right: 0; bottom: 0; width: 11px; height: 11px; border-radius: 50%; background: var(--green); border: 2px solid var(--side); }
-.mine-name { padding: 10px 18px 14px; font-size: 12px; color: var(--muted); border-top: 1px solid var(--line); }
+.mine-name { padding: 6px 10px 10px; font-size: 12px; color: var(--muted); border-top: 1px solid var(--line); }
+#me, #savedir { display: flex; align-items: center; justify-content: space-between; gap: 8px; width: 100%; padding: 5px 8px; border-radius: 8px; text-align: left; transition: background .2s; }
+#me:hover, #savedir:hover { background: var(--fill); }
+#me span, #savedir span { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+#me svg, #savedir svg { width: 13px; height: 13px; flex: none; }
+#myname { width: 100%; padding: 4px 8px; border-radius: 8px; border: 1px solid var(--blue); outline: 0; background: var(--bg); color: var(--text); font: inherit; user-select: text; }
+#me[hidden], #myname[hidden] { display: none; }
 
 /* ----- 대화 ----- */
 main { flex: 1; display: flex; flex-direction: column; min-width: 0; position: relative; }
@@ -62,6 +68,10 @@ header { position: absolute; top: 0; left: 0; right: 9px; z-index: 2; height: 76
 header .avatar { width: 36px; height: 36px; font-size: 15px; }
 header .avatar.online::after { border-color: var(--bg); width: 10px; height: 10px; }
 header .title { font-size: 12px; font-weight: 500; display: flex; align-items: center; gap: 4px; }
+#clear { position: absolute; right: 14px; top: 23px; height: 30px; min-width: 30px; border-radius: 15px; display: grid; place-items: center; color: var(--muted); font-size: 12px; padding: 0 6px; transition: background .2s, color .2s; }
+#clear:hover { background: var(--fill); color: var(--text); }
+#clear.sure { background: var(--red); color: #fff; padding: 0 12px; }
+#clear svg { width: 17px; height: 17px; color: inherit; stroke-width: 1.8; }
 header .title svg { width: 11px; height: 11px; color: var(--muted); stroke-width: 2.4; }
 #messages { flex: 1; overflow-y: auto; padding: 88px 18px 10px; display: flex; flex-direction: column; }
 .stamp { align-self: center; color: var(--muted); font-size: 11px; font-weight: 500; margin: 14px 0 8px; }
@@ -125,6 +135,40 @@ footer { display: flex; align-items: center; gap: 10px; padding: 8px 16px 14px; 
 #send.idle { transform: scale(0); opacity: 0; pointer-events: none; }
 #send:active { transform: scale(.85); }
 
+/* ----- 패킷 분석 ----- */
+:root { --f0: #d6ecff; --f1: #ffe8c2; --f2: #dcf5d0; --f3: #f4dcf7; --f4: #fff3a8; --f5: #d3f1ee; }
+:root[data-theme="dark"] { --f0: #17406b; --f1: #6b4a12; --f2: #234f1c; --f3: #55265e; --f4: #5c5200; --f5: #124f4a; }
+#packets { position: fixed; inset: 0; z-index: 10; background: var(--bg); display: flex; flex-direction: column; animation: appear .3s ease both; }
+#packets[hidden] { display: none; }
+.pbar { display: flex; align-items: center; gap: 8px; padding: 10px 14px; background: var(--side); border-bottom: 1px solid var(--line); }
+.pbar h2 { font-size: 17px; font-weight: 700; margin-right: 6px; white-space: nowrap; }
+.pill { padding: 4px 12px; border-radius: 14px; background: var(--fill); font-size: 12.5px; white-space: nowrap; transition: background .2s, color .2s, transform .15s; }
+.pill:active { transform: scale(.94); }
+.pill.on { background: var(--blue); color: #fff; }
+#pstatus { margin-left: auto; font-size: 11.5px; color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; font-variant-numeric: tabular-nums; }
+#plist { flex: 3; overflow-y: auto; min-height: 0; }
+.prow { display: grid; grid-template-columns: 88px 100px 84px 1fr; gap: 8px; padding: 4px 14px; font-size: 12.5px; border-bottom: 1px solid var(--line); white-space: nowrap; }
+.prow span { overflow: hidden; text-overflow: ellipsis; }
+.prow span:first-child, .prow span:nth-child(2) { color: var(--muted); font-variant-numeric: tabular-nums; }
+.prow span:nth-child(3) { font-weight: 600; font-size: 11.5px; }
+.prow:hover { background: var(--fill); }
+.prow.resent { background: rgba(255, 159, 10, .2); }
+.prow.problem { background: rgba(255, 59, 48, .18); }
+.prow.on { background: var(--blue); color: #fff; }
+.prow.on span { color: #fff; }
+.phint { padding: 40px 20px; text-align: center; color: var(--muted); font-size: 13px; }
+.pdetail { flex: 2; display: flex; border-top: 1px solid var(--line); min-height: 0; }
+#pfields { flex: 1; overflow: auto; padding: 8px; min-width: 0; }
+.pfield { display: flex; gap: 8px; padding: 3px 8px; border-radius: 6px; font-size: 12px; margin-bottom: 2px; }
+.pfield b { width: 108px; flex: none; font-weight: 600; }
+.pfield span { overflow-wrap: anywhere; min-width: 0; user-select: text; }
+#phex { flex: none; overflow: auto; padding: 8px 12px; border-left: 1px solid var(--line); font: 11.5px/1.7 Consolas, monospace; white-space: pre; width: 470px; max-width: 58%; }
+#phex .off { color: var(--muted); }
+#phex i { font-style: normal; padding: 1px 0; }
+.f0 { background: var(--f0); } .f1 { background: var(--f1); } .f2 { background: var(--f2); }
+.f3 { background: var(--f3); } .f4 { background: var(--f4); } .f5 { background: var(--f5); }
+.pfield.picked, #phex i.picked { background: var(--blue); color: #fff; }
+
 @keyframes sendIn { from { opacity: 0; transform: translateY(26px) scale(.65); } }
 @keyframes receiveIn { from { opacity: 0; transform: translateY(14px) scale(.65); } }
 @keyframes appear { from { opacity: 0; transform: translateY(5px); } }
@@ -141,13 +185,26 @@ footer { display: flex; align-items: center; gap: 10px; padding: 8px 16px 14px; 
     <h1>메시지</h1>
     <div class="tools">
       <button class="icon" id="theme"></button>
+      <button class="icon" id="packetsButton" title="패킷 분석">
+        <svg viewBox="0 0 24 24"><path d="M3 12h4l2.500-7 5 14 2.500-7h4"/></svg>
+      </button>
       <button class="icon" id="folder" title="받은 파일 폴더 열기">
         <svg viewBox="0 0 24 24"><path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/></svg>
       </button>
     </div>
   </div>
   <ul id="people"></ul>
-  <div class="mine-name" id="me"></div>
+  <div class="mine-name">
+    <button id="me" title="눌러서 이름 바꾸기">
+      <span id="metext"></span>
+      <svg viewBox="0 0 24 24"><path d="M4 20l1-4L16.500 4.500a2.100 2.100 0 0 1 3 3L8 19z"/></svg>
+    </button>
+    <input id="myname" maxlength="20" placeholder="새 이름 입력 후 엔터" autocomplete="off" spellcheck="false" hidden>
+    <button id="savedir">
+      <span id="dirtext"></span>
+      <svg viewBox="0 0 24 24"><path d="M9 6l6 6-6 6"/></svg>
+    </button>
+  </div>
 </aside>
 <main>
   <header id="header"></header>
@@ -166,6 +223,23 @@ footer { display: flex; align-items: center; gap: 10px; padding: 8px 16px 14px; 
     </div>
   </footer>
 </main>
+<section id="packets" hidden>
+  <div class="pbar">
+    <h2>패킷 분석</h2>
+    <button class="pill" id="ptoggle">멈춤</button>
+    <button class="pill" id="pclear">지우기</button>
+    <button class="pill" id="psave" title="Wireshark에서 열 수 있는 .pcap 파일">저장</button>
+    <button class="pill" id="phide">조각 숨기기</button>
+    <button class="pill on" id="phello" title="3초마다 오가는 '누구 있어?' 신호">접속 신호 숨기기</button>
+    <span id="pstatus"></span>
+    <button class="pill" id="pclose">닫기</button>
+  </div>
+  <div id="plist"></div>
+  <div class="pdetail">
+    <div id="pfields"></div>
+    <div id="phex"></div>
+  </div>
+</section>
 <script>
 // 남이 보낸 글·이름은 항상 textContent로만 넣는다 (HTML로 해석되지 않게)
 const $ = id => document.getElementById(id);
@@ -183,13 +257,15 @@ function el(tag, cls, text) {
   return e;
 }
 const clock = at => new Date(at).toLocaleTimeString("ko-KR", { hour: "numeric", minute: "2-digit" });
+const isToday = at => new Date(at).toDateString() === new Date().toDateString();
+const dayText = at => isToday(at) ? "오늘" : new Date(at).toLocaleDateString("ko-KR", { month: "long", day: "numeric" });
 const avatar = p => el("div", "avatar" + (p.online ? " online" : ""), [...p.name][0] || "?");
 
 function drawPeople() {
   const rows = people.map(p => {
     const list = logs[p.id] || [];
     const last = [...list].reverse().find(m => m.kind !== "note");
-    return { ...p, preview: last ? last.text : (p.online ? "접속 중" : "자리 비움"), when: last ? clock(last.at) : "" };
+    return { ...p, preview: last ? last.text : (p.online ? "접속 중" : "자리 비움"), when: last ? (isToday(last.at) ? clock(last.at) : dayText(last.at)) : "" };
   });
   const key = JSON.stringify([rows, target, unread]);
   if (key === drawnPeople) return;      // 안 바뀌었으면 다시 그리지 않는다 (애니메이션 반복 방지)
@@ -216,7 +292,35 @@ function drawHeader() {
   const title = el("div", "title", p.name);
   title.title = "둘만 읽을 수 있도록 암호화돼요";
   title.insertAdjacentHTML("beforeend", '<svg viewBox="0 0 24 24"><rect x="5" y="11" width="14" height="10" rx="2.5"/><path d="M8 11V7.5a4 4 0 0 1 8 0V11"/></svg>');
-  $("header").replaceChildren(avatar(p), title);
+  $("header").replaceChildren(avatar(p), title, clearButton(p.id));
+}
+
+// 대화 지우기: 실수하지 않게 두 번 눌러야 지운다
+function clearButton(peer) {
+  const b = el("button");
+  b.id = "clear";
+  const rest = () => {
+    b.className = "";
+    b.title = "이 대화 기록 지우기";
+    b.innerHTML = '<svg viewBox="0 0 24 24"><path d="M4 7h16M9 7V4h6v3M6 7l1 13h10l1-13"/></svg>';
+  };
+  rest();
+  let timer;
+  b.onclick = () => {
+    if (b.className !== "sure") {
+      b.className = "sure";
+      b.textContent = "대화 지우기";
+      timer = setTimeout(rest, 3000);
+      return;
+    }
+    clearTimeout(timer);
+    rest();
+    api().clear_history(peer);
+    logs[peer] = [];
+    drawMessages();
+    drawPeople();
+  };
+  return b;
 }
 
 function messageNode(m, fresh) {
@@ -235,7 +339,7 @@ function messageNode(m, fresh) {
 function append(list, index, fresh) {
   const m = list[index];
   if (index === 0 || m.at - list[index - 1].at > GAP)
-    $("messages").appendChild(el("div", "stamp" + (fresh ? " new" : ""), "오늘 " + clock(m.at)));
+    $("messages").appendChild(el("div", "stamp" + (fresh ? " new" : ""), dayText(m.at) + " " + clock(m.at)));
   $("messages").appendChild(messageNode(m, fresh));
 }
 
@@ -257,6 +361,12 @@ function drawMessages() {
   $("messages").replaceChildren();
   list.forEach((_, i) => append(list, i, false));
   scrollDown(false);
+}
+
+function showFolder(path) {
+  const last = path.split(/[\\/]/).filter(Boolean).pop() || path;
+  $("dirtext").textContent = "받는 폴더  " + last;
+  $("savedir").title = path + "\n눌러서 바꾸기";
 }
 
 function add(peer, message) {
@@ -341,7 +451,10 @@ $("theme").onclick = () => {
 applyTheme();
 
 const handlers = {
-  hello: e => { $("me").textContent = "내 이름  " + e.name; theme = e.theme; applyTheme(); },
+  hello: e => { showName(e.name); showFolder(e.folder); theme = e.theme; applyTheme(); },
+  history: e => { Object.assign(logs, e.logs); drawMessages(); drawPeople(); },
+  folder: e => showFolder(e.path),
+  presence: e => add(e.peer, { kind: "note", text: e.text }),
   state: e => {
     people = e.people;
     if (e.target !== target) {
@@ -398,6 +511,146 @@ $("input").addEventListener("input", updateSend);
 $("send").onclick = () => { send(); $("input").focus(); };
 $("file").onclick = () => api().pick_file();
 $("folder").onclick = () => api().open_folder();
+$("savedir").onclick = () => api().pick_folder();
+
+// ----- 내 이름 바꾸기 -----
+let myName = "";
+function showName(name) { myName = name; $("metext").textContent = "내 이름  " + name; }
+function editName(editing) {
+  $("me").hidden = editing;
+  $("myname").hidden = !editing;
+}
+$("me").onclick = () => {
+  editName(true);
+  $("myname").value = myName;
+  $("myname").select();
+};
+async function saveName() {
+  if ($("myname").hidden) return;
+  const name = $("myname").value;
+  editName(false);
+  showName(await api().set_name(name));
+}
+$("myname").addEventListener("keydown", e => {
+  if (e.key === "Escape") { editName(false); return; }
+  // 한글 조합 중의 엔터는 글자를 완성할 뿐이다. 한 번 더 누르면 저장된다
+  if (e.key === "Enter" && !e.isComposing && e.keyCode !== 229) saveName();
+});
+$("myname").addEventListener("blur", saveName);   // 다른 곳을 눌러도 저장
+
+// ----- 패킷 분석 -----
+let pTimer = null, pLast = 0, pHide = false, pHideHello = true,pPicked = 0, pBusy = false, pNotice = "", pNoticeUntil = 0;
+
+function pHint(text) { $("plist").replaceChildren(el("div", "phint", text)); }
+
+function pReset() {
+  pLast = 0; pPicked = 0;
+  pHint("아직 주고받은 프레임이 없어요. 메시지를 보내면 여기에 나타나요.");
+  $("pfields").replaceChildren(); $("phex").replaceChildren();
+}
+
+async function pPoll() {
+  if (pBusy) return;
+  pBusy = true;
+  try {
+    const data = await api().packets_rows(pLast, pHide, pHideHello);
+    pLast = data.last;
+    if (data.rows.length) {
+      const list = $("plist");
+      const atBottom = list.scrollHeight - list.scrollTop - list.clientHeight < 40;
+      if (list.querySelector(".phint")) list.replaceChildren();
+      for (const r of data.rows) list.appendChild(pRow(r));
+      while (list.children.length > 600) list.firstChild.remove();
+      if (atBottom) list.scrollTop = list.scrollHeight;
+    }
+    $("pstatus").textContent = Date.now() < pNoticeUntil ? pNotice
+      : `${data.running ? "보는 중" : "멈춤"} · ${data.total.toLocaleString()}개 · 다시 보냄 ${data.resent.toLocaleString()}`;
+    $("ptoggle").textContent = data.running ? "멈춤" : "시작";
+  } finally { pBusy = false; }
+}
+
+function pRow(r) {
+  const row = el("div", "prow " + r.mark);
+  row.append(el("span", "", r.time), el("span", "", (r.mine ? "▶ 보냄 " : "◀ 받음 ") + r.other.slice(-5)),
+             el("span", "", r.kind), el("span", "", r.summary));
+  row.title = r.summary;
+  row.onclick = () => {
+    $("plist").querySelector(".prow.on")?.classList.remove("on");
+    row.classList.add("on");
+    pShow(r.n);
+  };
+  return row;
+}
+
+async function pShow(n) {
+  pPicked = n;
+  const d = await api().packets_detail(n);
+  if (!d || pPicked !== n) return;
+  const bytes = d.hex.match(/../g);
+  const owner = i => d.fields.findIndex(f => i >= f.start && i < f.start + f.length);
+  const pick = index => {
+    document.querySelectorAll("#packets .picked").forEach(x => x.classList.remove("picked"));
+    document.querySelectorAll(`#packets [data-field="${index}"]`).forEach(x => x.classList.add("picked"));
+  };
+  $("pfields").replaceChildren(...d.fields.map((f, i) => {
+    const line = el("div", "pfield f" + (i % 6));
+    line.dataset.field = i;
+    line.append(el("b", "", f.name), el("span", "", f.value));
+    line.onclick = () => { pick(i); $("phex").querySelector(`[data-field="${i}"]`)?.scrollIntoView({ block: "nearest" }); };
+    return line;
+  }));
+  const byte = (i, text) => {
+    const index = owner(i), node = el("i", index < 0 ? "" : "f" + (index % 6), text);
+    if (index >= 0) {
+      node.dataset.field = index;
+      node.onclick = () => { pick(index); $("pfields").children[index].scrollIntoView({ block: "nearest" }); };
+    }
+    return node;
+  };
+  const lines = [];
+  for (let off = 0; off < bytes.length; off += 16) {
+    const line = el("div"), row = bytes.slice(off, off + 16);
+    line.appendChild(el("span", "off", off.toString(16).toUpperCase().padStart(4, "0") + "  "));
+    row.forEach((h, i) => line.append(byte(off + i, h.toUpperCase()), " "));
+    line.append("   ".repeat(16 - row.length) + " ");
+    row.forEach((h, i) => {
+      const c = parseInt(h, 16);
+      line.appendChild(byte(off + i, c >= 32 && c < 127 ? String.fromCharCode(c) : "."));
+    });
+    lines.push(line);
+  }
+  $("phex").replaceChildren(...lines);
+}
+
+$("packetsButton").onclick = async () => {
+  $("packets").hidden = false;
+  if (!pLast) pReset();
+  const problem = await api().packets_start();
+  if (problem) return pHint("패킷 분석을 시작하지 못했어요: " + problem);
+  clearInterval(pTimer);
+  pTimer = setInterval(pPoll, 400);
+  await pPoll();
+  $("plist").scrollTop = $("plist").scrollHeight;   // 열면 가장 최근 것부터 보이게
+};
+$("pclose").onclick = () => { $("packets").hidden = true; clearInterval(pTimer); $("input").focus(); };
+$("ptoggle").onclick = async () => { await api().packets_toggle(); pPoll(); };
+$("pclear").onclick = async () => { await api().packets_clear(); pReset(); };
+$("psave").onclick = async () => {
+  const message = await api().packets_save();
+  if (message) { pNotice = message; pNoticeUntil = Date.now() + 4000; }
+};
+$("phide").onclick = () => {
+  pHide = !pHide;
+  $("phide").classList.toggle("on", pHide);
+  pReset();
+  pPoll();
+};
+$("phello").onclick = () => {
+  pHideHello = !pHideHello;
+  $("phello").classList.toggle("on", pHideHello);
+  pReset();
+  pPoll();
+};
 
 drawEmpty(); drawHeader();
 window.addEventListener("pywebviewready", () => { api().ready(); $("input").focus(); });

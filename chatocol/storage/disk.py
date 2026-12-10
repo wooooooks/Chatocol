@@ -19,6 +19,10 @@ class DiskStore:
         self._reading: tuple[str, BinaryIO] | None = None  # 보내는 파일 (경로, 열린 파일)
         self._parts: dict[str, tuple[BinaryIO, int]] = {}  # 받는 중 (이름 -> 파일, 조각 크기)
 
+    def set_dir(self, recv_dir: str | os.PathLike) -> None:
+        """받은 파일을 저장할 폴더를 바꾼다. 받는 중에는 부르지 않는다."""
+        self.dir = Path(recv_dir)
+
     # --- 보내는 쪽 ---
     def file_info(self, path: str) -> tuple[int, bytes]:
         h = hashlib.sha256()

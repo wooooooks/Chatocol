@@ -9,11 +9,13 @@ import json
 import os
 import threading
 import time
+from collections import deque
 from pathlib import Path
 
 import webview
 
 from chatocol.core.actions import AskUser
+from chatocol.core.discovery import clean_name_text
 from chatocol.core.receiver import Phase
 
 from .cli import size_text
@@ -70,6 +72,10 @@ def to_js(event: tuple) -> dict | None:
         return {"type": "sent", "ok": event[1], "detail": event[2]}
     if kind == "note":
         return {"type": "note", "text": event[1].strip("()")}
+    if kind == "folder":
+        return {"type": "folder", "path": event[1]}
+    if kind == "presence":
+        return {"type": "presence", "peer": event[1].hex(), "text": event[2]}
     if kind == "restore":
         return {"type": "restore", "text": event[1]}
     return None
@@ -78,8 +84,12 @@ def to_js(event: tuple) -> dict | None:
 class Api:
     """화면에서 부르는 것들. 이름이 _로 시작하는 것은 화면에 보이지 않는다."""
 
-    def __init__(self, chat: WindowChat, my_name: str, settings=None) -> None:
+    def __init__(self, chat: WindowChat, my_name: str, settings=None, packets=None, history=None) -> None:
         self._chat = chat
+        self._history = history
+        self._unconfirmed: deque = deque()  # 전달 확인을 기다리는 내 글의 기록 번호
+        self._saved_names: dict[str, str] = {}
+        self._packets = packets
         self._settings = settings
         self._name = my_name
         self._commands: list = []
@@ -110,13 +120,104 @@ class Api:
             path = os.path.normpath(chosen[0])
             self._do(lambda: self._chat.send_file(path))
 
+    def set_name(self, name):
+        """내 이름을 바꾸고, 실제로 쓰게 된 이름을 돌려준다."""
+        name = clean_name_text(str(name))
+        if name and name != self._name:
+            self._name = name
+            self._do(lambda: self._chat.rename(name))
+            if self._settings:
+                self._settings.set_name(name)
+            self._window.set_title(f"Chatocol - {name}")
+        return self._name
+
     def set_theme(self, theme):
         if self._settings:
             self._settings.set_theme(str(theme))
 
+    def pick_folder(self):
+        chosen = self._window.create_file_dialog(webview.FileDialog.FOLDER)
+        if chosen:
+            path = os.path.normpath(chosen if isinstance(chosen, str) else chosen[0])
+            self._do(lambda: self._change_folder(path))
+
+    def _change_folder(self, path: str) -> None:
+        if not self._chat.set_recv_dir(path):
+            self._chat.events.put(("note", "(파일을 받는 중에는 폴더를 바꿀 수 없어요)"))
+            return
+        if self._settings:
+            self._settings.set_recv_dir(path)
+        self._chat.events.put(("folder", path))
+
+    def clear_history(self, peer):
+        if self._history:
+            self._history.clear(str(peer))
+
     def open_folder(self):
         os.makedirs(self._chat.recv_dir, exist_ok=True)
         os.startfile(os.path.abspath(self._chat.recv_dir))
+
+    # ----- 패킷 분석 -----
+
+    def packets_start(self):
+        return self._packets.start() if self._packets else "이 창에서는 쓸 수 없어요"
+
+    def packets_rows(self, after, hide_data, hide_hello):
+        return self._packets.rows(int(after), bool(hide_data), bool(hide_hello))
+
+    def packets_detail(self, number):
+        return self._packets.detail(int(number))
+
+    def packets_toggle(self):
+        return self._packets.toggle()
+
+    def packets_clear(self):
+        self._packets.clear()
+
+    def packets_save(self):
+        """저장할 곳을 물어 .pcap으로 저장하고, 화면에 보여 줄 말을 돌려준다."""
+        if not self._packets.count():
+            return "저장할 프레임이 없어요"
+        chosen = self._window.create_file_dialog(
+            webview.FileDialog.SAVE, save_filename=time.strftime("chatocol_%Y%m%d_%H%M%S.pcap"))
+        if not chosen:
+            return ""
+        path = chosen if isinstance(chosen, str) else chosen[0]
+        try:
+            return f"{self._packets.save(path):,}개를 저장했어요"
+        except OSError as e:
+            return f"저장 실패: {e}"
+
+    # ----- 대화 기록 -----
+
+    def _load_history(self) -> dict:
+        """기록을 읽어 지난 상대를 목록에 올리고, 화면에 보낼 모양으로 돌려준다."""
+        saved = self._history.load() if self._history else []
+        self._chat.restore([(bytes.fromhex(peer), name) for peer, name, _ in saved])
+        self._saved_names = {peer: name for peer, name, _ in saved}
+        return {"type": "history", "logs": {peer: messages for peer, _, messages in saved}}
+
+    def _record(self, event: tuple) -> None:
+        if not self._history:
+            return
+        kind, now = event[0], int(time.time() * 1000)
+        if kind == "text":
+            self._save(event[1], "theirs", event[2], now)
+        elif kind == "mine":
+            self._unconfirmed.append(self._save(event[1], "mine", event[2], now, "sending"))
+        elif kind == "sent" and self._unconfirmed:
+            message_id = self._unconfirmed.popleft()
+            if message_id is not None:
+                self._history.set_state(message_id, "ok" if event[1] else "bad", event[2])
+        elif kind == "note" and event[1].startswith("(파일") and self._chat.target:
+            self._save(self._chat.target, "note", event[1].strip("()"), now)
+
+    def _save(self, mac: bytes, kind: str, text: str, at: int, state: str = ""):
+        peer, name = mac.hex(), self._chat.names.get(mac, "")
+        if name and self._saved_names.get(peer) != name:
+            self._saved_names[peer] = name
+            self._history.remember(peer, name)
+        return self._history.add(peer, kind, text, at, state)
 
     # ----- 대화 스레드 -----
 
@@ -131,16 +232,22 @@ class Api:
         last_check, last_state = 0.0, None
         try:
             theme = self._settings.theme() if self._settings else "auto"
-            self._push([{"type": "hello", "name": self._name, "theme": theme}])
+            hello = {"type": "hello", "name": self._name, "theme": theme,
+                     "folder": os.path.abspath(chat.recv_dir)}
+            self._push([hello, self._load_history()])
             while not self._stop.is_set():
                 with self._lock:
                     commands, self._commands = self._commands, []
                 for command in commands:
                     command()
                 chat.step()
+                if self._packets:
+                    self._packets.pump()
                 out = []
                 while not chat.events.empty():
-                    event = to_js(chat.events.get())
+                    raw = chat.events.get()
+                    self._record(raw)
+                    event = to_js(raw)
                     if event:
                         out.append(event)
                 if out or time.monotonic() - last_check > 0.2:
@@ -160,9 +267,10 @@ class Api:
         chat._apply(chat.receiver.cancel(chat.clock()))
 
 
-def create(chat: WindowChat, my_name: str, settings=None) -> tuple[Api, threading.Thread]:
+def create(chat: WindowChat, my_name: str, settings=None, packets=None,
+           history=None) -> tuple[Api, threading.Thread]:
     """창과 대화 스레드를 만든다. webview.start()를 부르면 창이 뜬다."""
-    api = Api(chat, my_name, settings)
+    api = Api(chat, my_name, settings, packets, history)
     api._window = webview.create_window(
         f"Chatocol - {my_name}", html=PAGE.read_text(encoding="utf-8"), js_api=api,
         width=860, height=640, min_size=(620, 460),
@@ -172,8 +280,8 @@ def create(chat: WindowChat, my_name: str, settings=None) -> tuple[Api, threadin
     return api, threading.Thread(target=api._work, daemon=True)
 
 
-def run_web(chat: WindowChat, my_name: str, settings=None) -> int:
-    api, worker = create(chat, my_name, settings)
+def run_web(chat: WindowChat, my_name: str, settings=None, packets=None, history=None) -> int:
+    api, worker = create(chat, my_name, settings, packets, history)
     worker.start()
     webview.start()
     api._stop.set()

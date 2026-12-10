@@ -24,6 +24,7 @@ from .cli import size_text
 
 PRESENCE_EVERY = 3.0  # "누구 있어?"를 묻는 간격
 OFFLINE_AFTER = 10.0  # 이 시간 동안 소식이 없으면 목록에서 흐리게
+NEVER = float("-inf")  # 기록에는 있지만 이번에 켠 뒤로 소식이 없는 상대
 FONT = ("맑은 고딕", 10)
 
 
@@ -34,6 +35,7 @@ class WindowChat(Chat):
         self.events = events
         super().__init__(*args, show=self._note, **kwargs)
         self.last_seen: dict[bytes, float] = {}
+        self._online: dict[bytes, bool] = {}  # 바뀌는 순간을 알려 주려고 직전 상태를 기억
         self._next_presence = 0.0
 
     def _note(self, text: str) -> None:
@@ -52,6 +54,8 @@ class WindowChat(Chat):
 
     def _notice(self, src, payload):
         super()._notice(src, payload)
+        if src in self.last_seen:  # 무엇이든 왔으면 켜져 있는 것 (파일 전송 중 오해 방지)
+            self.last_seen[src] = self.clock()
         name = read_hello_ack(payload, self._name_session)
         if name is not None:
             self.names[src] = name
@@ -72,6 +76,39 @@ class WindowChat(Chat):
             self.transport.send(BROADCAST, hello(self._name_session))
             self._next_presence = now + PRESENCE_EVERY
         super().step(wait)
+        self._watch_presence()
+
+    def _watch_presence(self) -> None:
+        now = self.clock()
+        for mac, seen in self.last_seen.items():
+            if seen == NEVER:
+                continue
+            online = now - seen < OFFLINE_AFTER
+            before = self._online.get(mac)
+            self._online[mac] = online
+            if before is not None and before != online:  # 처음 본 상대는 알리지 않는다
+                what = "다시 들어왔어요" if online else "나갔어요"
+                self.events.put(("presence", mac, f"{self.name_of(mac)} 님이 {what}"))
+
+    def restore(self, people: list[tuple[bytes, str]]) -> None:
+        """지난번에 이야기한 상대를 (최근 순으로) 목록에 올린다."""
+        for mac, name in people:
+            if name:
+                self.names.setdefault(mac, name)
+            self.last_seen.setdefault(mac, NEVER)
+        if people and self.target is None:
+            self.target = people[0][0]
+
+    def set_recv_dir(self, path: str) -> bool:
+        if self.receiver.active:
+            return False
+        self.store.set_dir(path)
+        self.recv_dir = path
+        return True
+
+    def rename(self, name: str) -> None:
+        # 상대는 3초마다 이름을 다시 묻기 때문에 곧 새 이름이 보인다
+        self.receiver.name = name
 
     def say(self, text: str) -> None:
         if self.send_text(text):
@@ -244,6 +281,8 @@ class Window:
                 entry["ok"] = event[1]
             elif kind == "note":
                 self._add(self.target, "note", event[1].strip("()"))
+            elif kind == "presence":
+                self._add(event[1], "note", event[2])
             elif kind == "restore" and not self.entry.get():
                 self.entry.insert(0, event[1])
             elif kind == "crash":

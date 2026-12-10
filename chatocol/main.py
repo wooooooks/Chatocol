@@ -49,8 +49,8 @@ def main(argv: list[str] | None = None) -> int:
 
     g = sub.add_parser("app", help="메신저 창")
     g.add_argument("--mac", help="이 PC 어댑터 MAC (생략하면 기본 어댑터)")
-    g.add_argument("--name", default=platform.node(), help="상대에게 보일 이름 (기본: 컴퓨터 이름)")
-    g.add_argument("--dir", default="received", help="받은 파일 저장 폴더")
+    g.add_argument("--name", help="상대에게 보일 이름 (기본: 창에서 정한 이름, 없으면 컴퓨터 이름)")
+    g.add_argument("--dir", help="받은 파일 저장 폴더 (기본: 창에서 정한 폴더, 없으면 received)")
 
     v = sub.add_parser("view", help="관찰창: 주고받는 프레임 보기")
     v.add_argument("--mac", help="이 PC 어댑터 MAC (생략하면 기본 어댑터)")
@@ -106,6 +106,11 @@ def main(argv: list[str] | None = None) -> int:
                 return cli.send(transport, store, args.file, to_mac, identity, keys)
             finally:
                 store.close()
+        from chatocol.storage.settings import Settings
+
+        settings = Settings()
+        if args.cmd == "app" and not args.dir:
+            args.dir = settings.recv_dir() or "received"
         store = DiskStore(args.dir)
         try:
             if args.cmd == "app":
@@ -113,14 +118,38 @@ def main(argv: list[str] | None = None) -> int:
 
                 from chatocol.ui.window import WindowChat, run_window
 
-                chat = WindowChat(transport, store, args.dir, identity, keys, args.name, events=queue.Queue())
+                name = args.name or settings.name() or platform.node()
+                chat = WindowChat(transport, store, args.dir, identity, keys, name, events=queue.Queue())
                 try:
                     from chatocol.ui.web import run_web
                 except ImportError:  # pywebview가 없으면 단순한 창으로
-                    return run_window(chat, args.name)
-                from chatocol.storage.settings import Settings
+                    from chatocol.ui.window import show_error
 
-                return run_web(chat, args.name, Settings())
+                    show_error("새 디자인에 필요한 부품이 없어 예전 창으로 엽니다.\n"
+                               "폴더의 install.bat을 더블클릭한 뒤 다시 켜 주세요.")
+                    return run_window(chat, name)
+                import sqlite3
+
+                from chatocol.storage.history import History
+                from chatocol.storage.pcap import write_pcap
+                from chatocol.transport.capture import NpcapCapture
+                from chatocol.ui.packets import PacketLog
+
+                packets = PacketLog(lambda: NpcapCapture(args.mac), write_pcap)
+                packets.start()  # 실패해도 메신저는 켠다. 분석 화면을 열면 이유가 보인다
+                try:
+                    history = History()
+                except (OSError, sqlite3.Error) as e:
+                    from chatocol.ui.window import show_error
+
+                    show_error(f"대화 기록을 열 수 없어 이번에는 저장하지 않습니다.\n{e}")
+                    history = None
+                try:
+                    return run_web(chat, name, settings, packets, history)
+                finally:
+                    packets.close()
+                    if history:
+                        history.close()
             if args.cmd == "chat":
                 from chatocol.ui.chat import Chat, run_chat
 
