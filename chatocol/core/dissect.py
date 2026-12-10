@@ -90,7 +90,14 @@ class Dissector:
             Field("데이터 길이", at + 12, 2, f"{len(body)}B"),
         ]
         data_at = ETH_LEN + HEADER_LEN
-        summary, problem = self._describe(h.msg_type, h.session_id, h.seq, body, data_at, fields)
+        if h.encrypted:
+            if body:
+                fields.append(Field("잠긴 내용", data_at, len(body), f"{len(body)}B (읽을 수 없음)"))
+            summary, problem = f"🔒 잠긴 {h.msg_type.name}", False
+            if h.msg_type is MsgType.DATA:
+                summary = f"🔒 잠긴 파일 조각 {h.seq + 1}번"
+        else:
+            summary, problem = self._describe(h.msg_type, h.session_id, h.seq, body, data_at, fields)
 
         end = data_at + len(body)
         if len(raw) > end:
@@ -107,6 +114,16 @@ class Dissector:
         total: Optional[int] = self._totals.get(session)
         of_total = f" / 전체 {total}" if total is not None else ""
 
+        if t in (MsgType.KEY_INIT, MsgType.KEY_RESP):
+            if len(body) == 128:
+                fields += [
+                    Field("신원 공개키", at, 32, body[:32].hex()),
+                    Field("임시 공개키", at + 32, 32, body[32:64].hex()),
+                    Field("서명", at + 64, 64, body[64:].hex()),
+                ]
+            if t is MsgType.KEY_INIT:
+                return "나 이런 사람이야. 열쇠 만들자", False
+            return "나는 이런 사람이야. 좋아", False
         if t is MsgType.OFFER:
             try:
                 offer = decode_offer(body)

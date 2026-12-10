@@ -30,7 +30,7 @@ assert _HEADER.size == HEADER_LEN
 
 
 class MsgType(IntEnum):
-    """메시지 종류 (명세서 4장). 0x01~0x0F 파일 전송."""
+    """메시지 종류 (명세서 4장). 0x01~0x0F 파일 전송, 0x10~0x1F 연결·키 교환."""
 
     OFFER = 0x01
     ACCEPT = 0x02
@@ -40,6 +40,8 @@ class MsgType(IntEnum):
     END = 0x06
     END_ACK = 0x07
     CANCEL = 0x08
+    KEY_INIT = 0x10
+    KEY_RESP = 0x11
 
 
 class Reason(IntEnum):

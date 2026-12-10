@@ -88,7 +88,7 @@ class Rule1Version(unittest.TestCase):
 
 class Rule2UnknownType(unittest.TestCase):
     def test_unknown_types_discarded(self):
-        for t in (0x00, 0x09, 0x0F, 0x10, 0x20, 0xFF):
+        for t in (0x00, 0x09, 0x0F, 0x12, 0x20, 0xFF):
             with self.subTest(t=hex(t)), self.assertRaises(DiscardFrame):
                 decode(raw(msg_type=t))
 
