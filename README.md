@@ -31,6 +31,16 @@
 | [`v1.0.0`](../../tree/v1.0.0) | **2계층 전용** | 필수 | 순수한 2계층 프로토콜을 쓰고 공부할 때 |
 | [`v2.0.0`](../../tree/v2.0.0) | 2계층 + **UDP** | 없어도 됨 | 설치 없이 쓰거나, 중계기 때문에 2계층이 막히는 곳 |
 
+> ### ⚠️ v1.0.0은 Npcap을 꼭 설치해야 합니다
+>
+> **Npcap이 없으면 v1.0.0은 켜지지 않습니다.** 대화하는 **두 PC 모두** 설치하세요.
+>
+> 1. [npcap.com](https://npcap.com/#download)에서 설치 파일을 받아 실행합니다.
+> 2. 설치 화면에서 **"Install Npcap in WinPcap API-compatible Mode"**를 체크합니다.
+> 3. 설치가 끝나면 Chatocol을 켭니다.
+>
+> v2.0.0은 Npcap이 없어도 UDP로 연결됩니다.
+
 두 버전은 2계층 연결로 서로 대화할 수 있습니다. 이때는 양쪽 모두 Npcap이 있어야 합니다.
 
 ```
@@ -48,7 +58,7 @@ git checkout v1.0.0
 
 - Windows 10 이상 (Windows 10에서 확인함)
 - [Microsoft Edge WebView2 런타임](https://developer.microsoft.com/microsoft-edge/webview2/) (대부분의 PC에 이미 있음)
-- [Npcap](https://npcap.com/): 2계층 연결에 필요. v2.0.0은 없으면 UDP로 연결합니다.
+- [Npcap](https://npcap.com/): **v1.0.0은 필수**, v2.0.0은 2계층 연결을 쓸 때만 필요 (없으면 UDP로 연결).
   Npcap은 별도의 라이선스를 가진 프로그램이라 함께 배포하지 않습니다.
 - 소스에서 실행할 때: Python 3.12
 
