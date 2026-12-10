@@ -64,6 +64,7 @@ aside { width: 260px; flex: none; background: var(--side); border-right: 1px sol
 /* ----- 설정 ----- */
 #settings { position: fixed; inset: 0; z-index: 8; display: grid; place-items: center; background: rgba(0, 0, 0, .28); animation: fade .2s ease both; }
 #settings[hidden] { display: none; }
+.segments button:disabled { opacity: .35; cursor: default; }
 .panel { max-height: calc(100% - 24px); overflow-y: auto; width: min(380px, calc(100% - 32px)); background: var(--side); border: 1px solid var(--line); border-radius: 16px; box-shadow: 0 20px 60px rgba(0, 0, 0, .25); padding: 14px 16px 16px; animation: sheetUp .38s cubic-bezier(.2, 1.1, .3, 1) both; }
 .panel-top { display: flex; justify-content: space-between; align-items: center; margin-bottom: 12px; }
 .panel-top h2 { font-size: 17px; font-weight: 700; }
@@ -303,6 +304,13 @@ footer { display: flex; align-items: center; gap: 10px; padding: 8px 16px 14px; 
       <button data-on="1">켜기</button>
       <button data-on="">끄기</button>
     </div>
+    <div class="label2">연결 방식</div>
+    <div class="box segments" id="connections">
+      <button data-mode="auto">자동 (추천)</button>
+      <button data-mode="direct">직접</button>
+      <button data-mode="udp">UDP</button>
+    </div>
+    <div class="label2" id="connhint"></div>
     <div class="label2">화면 테마</div>
     <div class="box segments" id="themes">
       <button data-pick="auto">자동</button>
@@ -605,7 +613,7 @@ for (const b of $("themes").children) b.onclick = () => {
 applyTheme();
 
 const handlers = {
-  hello: e => { showName(e.name); showFolder(e.folder); showSound(e.sound); showReceipts(e.receipts); theme = e.theme; applyTheme(); },
+  hello: e => { showName(e.name); showFolder(e.folder); showSound(e.sound); showReceipts(e.receipts); showConnection(e.connection, e.direct); theme = e.theme; applyTheme(); },
   history: e => {
     for (const list of Object.values(e.logs)) for (const m of list) {
       if (m.ref) byRef[m.ref] = m;
@@ -705,6 +713,25 @@ $("savedir").onclick = () => api().pick_folder();
 function showSound(on) {
   for (const b of $("sounds").children) b.classList.toggle("on", !!b.dataset.on === on);
 }
+let hasDirect = true;
+const CONNECTION_HINTS = {
+  auto: "되는 길을 알아서 골라요.",
+  direct: "랜선에 바로 보내요. 두 PC 모두 Npcap이 필요해요.",
+  udp: "윈도우 기본 방식이에요. Npcap이 없어도 돼요.",
+};
+function showConnection(mode, direct) {
+  hasDirect = direct;
+  if (!direct) mode = mode === "direct" ? "auto" : mode;
+  for (const b of $("connections").children) {
+    b.classList.toggle("on", b.dataset.mode === mode);
+    b.disabled = b.dataset.mode === "direct" && !direct;
+  }
+  $("connhint").textContent = CONNECTION_HINTS[mode] + (direct ? "" : " (이 PC는 Npcap이 없어 UDP로 연결해요)");
+}
+for (const b of $("connections").children) b.onclick = () => {
+  showConnection(b.dataset.mode, hasDirect);
+  api().set_connection(b.dataset.mode);
+};
 function showReceipts(on) {
   for (const b of $("receipts").children) b.classList.toggle("on", !!b.dataset.on === on);
 }

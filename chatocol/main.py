@@ -84,13 +84,20 @@ def main(argv: list[str] | None = None) -> int:
 
     from chatocol.core.crypto import Identity
     from chatocol.storage.keys import KeyStore
+    from chatocol.transport.auto import open_transport
     from chatocol.transport.capture import default_mac
 
+    from chatocol.storage.settings import Settings
+
+    settings = Settings()
     try:
         to_mac = mac_bytes(args.to) if args.cmd == "send" and args.to else None
         keys = KeyStore()  # 사용자 폴더의 .chatocol
         identity = Identity(keys.load_or_create_identity(lambda: Identity.generate().private_bytes()))
-        transport = NpcapTransport(args.mac or default_mac())
+        if args.cmd == "app":  # 메신저는 Npcap과 UDP 중 되는 길을 쓴다
+            transport = open_transport(args.mac, settings.connection())
+        else:
+            transport = NpcapTransport(args.mac or default_mac())
     except (RuntimeError, ValueError, OSError) as e:
         print(f"[오류] {e}")
         if args.cmd == "app":
@@ -106,9 +113,6 @@ def main(argv: list[str] | None = None) -> int:
                 return cli.send(transport, store, args.file, to_mac, identity, keys)
             finally:
                 store.close()
-        from chatocol.storage.settings import Settings
-
-        settings = Settings()
         if args.cmd == "app" and not args.dir:
             args.dir = settings.recv_dir() or "received"
         store = DiskStore(args.dir)
@@ -132,10 +136,15 @@ def main(argv: list[str] | None = None) -> int:
 
                 from chatocol.storage.history import History
                 from chatocol.storage.pcap import write_pcap
+                from chatocol.transport.auto import MergedCapture
                 from chatocol.transport.capture import NpcapCapture
                 from chatocol.ui.packets import PacketLog
 
-                packets = PacketLog(lambda: NpcapCapture(args.mac), write_pcap)
+                def open_capture():
+                    direct = NpcapCapture(args.mac) if transport.has_direct else None
+                    return MergedCapture(transport, direct)
+
+                packets = PacketLog(open_capture, write_pcap)
                 packets.start()  # 실패해도 메신저는 켠다. 분석 화면을 열면 이유가 보인다
                 try:
                     history = History()

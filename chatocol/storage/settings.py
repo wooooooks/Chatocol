@@ -47,6 +47,14 @@ class Settings:
     def set_sound(self, on: bool) -> None:
         self._save("sound", on)
 
+    def connection(self) -> str:
+        """연결 방식: "auto"(기본), "direct"(Npcap), "udp"."""
+        value = self._load().get("connection")
+        return value if value in ("direct", "udp") else "auto"
+
+    def set_connection(self, mode: str) -> None:
+        self._save("connection", mode)
+
     def read_receipts(self) -> bool:
         """내가 읽은 것을 상대에게 알릴지. 끈 적 없으면 알린다."""
         return self._load().get("read_receipts") is not False

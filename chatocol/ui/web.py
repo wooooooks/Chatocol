@@ -172,6 +172,13 @@ class Api:
             self._window.set_title(f"Chatocol - {name}")
         return self._name
 
+    def set_connection(self, mode):
+        if mode not in ("auto", "direct", "udp"):
+            return
+        if self._settings:
+            self._settings.set_connection(mode)
+        self._do(lambda: setattr(self._chat.transport, "mode", mode))
+
     def set_receipts(self, on):
         self._receipts = bool(on)
         if self._settings:
@@ -351,6 +358,8 @@ class Api:
             theme = self._settings.theme() if self._settings else "auto"
             hello = {"type": "hello", "name": self._name, "theme": theme, "sound": self._sound,
                      "receipts": self._receipts,
+                     "connection": self._settings.connection() if self._settings else "auto",
+                     "direct": getattr(self._chat.transport, "has_direct", True),
                      "folder": os.path.abspath(chat.recv_dir)}
             self._push([hello, self._load_history()])
             while not self._stop.is_set():

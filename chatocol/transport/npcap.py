@@ -69,7 +69,8 @@ def find_iface(mac: bytes):
 
 
 class NpcapTransport:
-    def __init__(self, mac: str) -> None:
+    def __init__(self, mac: str, on_frame=None) -> None:
+        """on_frame(src, payload, 모두에게 보낸 것인지)를 주면 받은 것을 큐 대신 거기로 넘긴다."""
         self.mac = mac_bytes(mac)
         from scapy.all import AsyncSniffer, conf
 
@@ -77,6 +78,7 @@ class NpcapTransport:
             raise RuntimeError("Npcap을 찾을 수 없습니다. Npcap을 설치하세요 (WinPcap API 호환 모드 체크).")
         self.iface = find_iface(self.mac)
         self._queue: queue.Queue[tuple[bytes, bytes]] = queue.Queue()
+        self._on_frame = on_frame or (lambda src, payload, broadcast: self._queue.put((src, payload)))
         self._sock = conf.L2socket(iface=self.iface)
         started = threading.Event()
         self._sniffer = AsyncSniffer(
@@ -127,4 +129,4 @@ class NpcapTransport:
             return
         if dst != self.mac and dst != BROADCAST:
             return
-        self._queue.put((src, raw[14:]))
+        self._on_frame(src, raw[14:], dst == BROADCAST)
