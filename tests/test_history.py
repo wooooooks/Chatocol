@@ -37,6 +37,19 @@ class HistoryTest(unittest.TestCase):
         [message] = self.open().load()[0][2]
         self.assertEqual((message["state"], message["id"]), ("waiting", row))
 
+    def test_read_marks_only_that_message(self):
+        for number in (11, 22):
+            row = self.history.add("bb", "mine", str(number), number, "sending")
+            self.history.set_state(row, "ok", str(number))
+        self.history.read_by_peer([11])
+        self.assertEqual([m["state"] for m in self.history.load()[0][2]], ["read", "ok"])
+
+    def test_seen_by_me_clears_unread(self):
+        row = self.history.add("bb", "theirs", "hi", 1)
+        self.history.set_state(row, "unread", "33")
+        self.history.seen_by_me("bb", [33])
+        self.assertEqual(self.history.load()[0][2][0]["state"], "")
+
     def test_latest_conversation_comes_first(self):
         self.history.add("bb", "theirs", "1", 1)
         self.history.add("cc", "theirs", "2", 2)

@@ -46,6 +46,7 @@ class MsgType(IntEnum):
     HELLO_ACK = 0x13
     TEXT = 0x20
     TEXT_ACK = 0x21
+    READ = 0x22
 
 
 class Reason(IntEnum):

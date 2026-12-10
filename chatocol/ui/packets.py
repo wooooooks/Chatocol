@@ -28,7 +28,7 @@ SAYS = {
     "KEY_INIT": "열쇠 만들자", "KEY_RESP": "좋아, 열쇠 만들었어",
     "OFFER": "파일 보내도 될까?", "ACCEPT": "좋아, 보내", "REJECT": "거절할게",
     "DATA": "파일 조각", "ACK": "여기까지 받았어", "END": "다 보냈어", "END_ACK": "결과 알려줄게",
-    "CANCEL": "그만할게", "TEXT": "메시지", "TEXT_ACK": "잘 받았어",
+    "CANCEL": "그만할게", "TEXT": "메시지", "TEXT_ACK": "잘 받았어", "READ": "읽었어",
     "HELLO": "누구 있어?", "HELLO_ACK": "나 있어",
 }
 

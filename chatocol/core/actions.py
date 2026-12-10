@@ -50,6 +50,15 @@ class GotText:
 
     src: bytes
     text: str
+    session_id: int = 0  # 이 글의 번호 ("읽었어"를 보낼 때 쓴다)
+
+
+@dataclass(frozen=True)
+class GotRead:
+    """상대가 내 글을 읽었다는 알림을 받음."""
+
+    src: bytes
+    session_ids: tuple[int, ...]  # 읽은 글들의 번호
 
 
 @dataclass(frozen=True)
@@ -66,4 +75,4 @@ class Log:
     text: str
 
 
-Action = Union[Send, AskUser, AskTrust, GotText, Finished, Log]
+Action = Union[Send, AskUser, AskTrust, GotText, GotRead, Finished, Log]

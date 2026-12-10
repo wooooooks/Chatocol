@@ -15,7 +15,7 @@ import time
 from collections import deque
 from typing import Callable, Optional
 
-from chatocol.core.actions import Action, AskTrust, AskUser, Finished, GotText, Log, Send
+from chatocol.core.actions import Action, AskTrust, AskUser, Finished, GotRead, GotText, Log, Send
 from chatocol.core.crypto import Identity
 from chatocol.core.discovery import hello, read_hello_ack
 from chatocol.core.filename import BadName, clean_name
@@ -53,6 +53,7 @@ class Chat:
         self.outbox: deque[tuple[bytes, str]] = deque()  # 보낼 (상대, 글)
         self.sending: Optional[SecureSender] = None
         self.sending_text = ""
+        self.sent_session = 0  # 방금 끝난 글의 번호
         self.file_outbox: deque[tuple[bytes, str]] = deque()  # 보낼 (상대, 파일 경로)
         self.file_sending: Optional[SecureSender] = None
         self.file_name = ""
@@ -196,6 +197,7 @@ class Chat:
     def _finish_sends(self) -> None:
         done = [s.inner.session_id for s in self._senders() if s.result is not None]
         if self.sending and self.sending.result is not None:
+            self.sent_session = self.sending.inner.session_id
             result, self.sending = self.sending.result, None
             self.on_text_sent(self.sending_text, result.ok, result.detail)
         if self.file_sending and self.file_sending.result is not None:
@@ -207,7 +209,10 @@ class Chat:
 
     # ----- 화면에 알리기 (창 화면은 이 메서드들을 바꿔 끼운다) -----
 
-    def on_text(self, src: bytes, text: str) -> None:
+    def on_read(self, src: bytes, session_ids: tuple[int, ...]) -> None:
+        pass  # 까만 창에는 읽음 표시가 없다
+
+    def on_text(self, src: bytes, text: str, session_id: int = 0) -> None:
         self.show(f"[{time.strftime('%H:%M')}] {self.name_of(src)}: {text}")
 
     def on_text_sent(self, text: str, ok: bool, detail: str) -> None:
@@ -287,7 +292,9 @@ class Chat:
                     self.target = act.src
                     self.show(f"→ 이제 {self.name_of(act.src)} 에게 답장합니다.")
                 self._want_name(act.src)
-                self.on_text(act.src, printable(act.text))
+                self.on_text(act.src, printable(act.text), act.session_id)
+            elif isinstance(act, GotRead):
+                self.on_read(act.src, act.session_ids)
             elif isinstance(act, AskTrust):
                 side = "out" if from_sender else "in"
                 self.questions.append((side, act))

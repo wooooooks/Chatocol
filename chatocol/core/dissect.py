@@ -116,7 +116,7 @@ class Dissector:
         total: Optional[int] = self._totals.get(session)
         of_total = f" / 전체 {total}" if total is not None else ""
 
-        if t in (MsgType.TEXT, MsgType.TEXT_ACK):  # 정상이라면 항상 잠겨서 온다
+        if t in (MsgType.TEXT, MsgType.TEXT_ACK, MsgType.READ):  # 정상이라면 항상 잠겨서 온다
             return "잠기지 않은 글 메시지", True
         if t is MsgType.HELLO:
             return "누구 있어?", False

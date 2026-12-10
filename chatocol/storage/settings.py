@@ -47,6 +47,13 @@ class Settings:
     def set_sound(self, on: bool) -> None:
         self._save("sound", on)
 
+    def read_receipts(self) -> bool:
+        """내가 읽은 것을 상대에게 알릴지. 끈 적 없으면 알린다."""
+        return self._load().get("read_receipts") is not False
+
+    def set_read_receipts(self, on: bool) -> None:
+        self._save("read_receipts", on)
+
     def _load(self) -> dict:
         try:
             data = json.loads(self._file.read_text(encoding="utf-8"))

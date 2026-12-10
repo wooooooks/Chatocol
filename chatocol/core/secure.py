@@ -10,7 +10,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass, replace
 
-from .actions import Action, AskTrust, AskUser, Finished, GotText, Log, Send
+from .actions import Action, AskTrust, AskUser, Finished, GotRead, GotText, Log, Send
 from .crypto import Channel, CryptoError, Handshake, Identity, NonceReuse, respond, safety_lines
 from .discovery import hello_ack
 from .header import FLAG_ENCRYPTED, DiscardFrame, Header, MsgType, Reason, decode, encode
@@ -18,6 +18,7 @@ from .messages import decode_reason, encode_reason
 from .ports import PeerStore
 from .receiver import Phase, Receiver
 from .sender import Sender
+from .text import read_ids
 
 KEY_INTERVAL = 1.0
 KEY_TIMEOUT = 10.0
@@ -250,7 +251,10 @@ class SecureReceiver:
         except DiscardFrame as e:
             return [Log(f"[B] 버림: {e}")]
         if session.closing:
-            return [Send(src, session.closing)] if h.msg_type in (MsgType.OFFER, MsgType.TEXT) else []
+            again = h.msg_type in (MsgType.OFFER, MsgType.TEXT, MsgType.READ)
+            return [Send(src, session.closing)] if again else []
+        if h.msg_type is MsgType.READ and not session.offered:
+            return self._on_read(session, h.session_id, decode(plain)[1], now)
         if h.msg_type is MsgType.TEXT and not session.offered:
             return self._on_text(session, h.session_id, decode(plain)[1], now)
         if not session.offered and h.msg_type is not MsgType.OFFER:
@@ -324,7 +328,14 @@ class SecureReceiver:
 
     def _deliver(self, session: _Session, session_id: int, now: float) -> list[Action]:
         ack = self._close(session, session_id, MsgType.TEXT_ACK, b"", now)
-        return [GotText(session.src, session.waiting_text), ack]
+        return [GotText(session.src, session.waiting_text, session_id), ack]
+
+    def _on_read(self, session: _Session, session_id: int, body: bytes, now: float) -> list[Action]:
+        ids = read_ids(body)
+        # 확인한 적 없는 상대의 알림은 조용히 무시한다 (이것 때문에 번호를 묻지 않는다)
+        if not self.accepts_text or not ids or self.peers.peer_key(session.src) != session.peer_key:
+            return []
+        return [GotRead(session.src, ids), self._close(session, session_id, MsgType.TEXT_ACK, b"", now)]
 
     def _close(self, session: _Session, session_id: int, t: MsgType, body: bytes, now: float) -> Send:
         """마지막 답을 보내고, 잠시 동안은 같은 질문에 같은 답을 다시 보낸다."""

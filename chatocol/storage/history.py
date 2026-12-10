@@ -46,6 +46,20 @@ class History:
     def set_state(self, message_id: int, state: str, detail: str) -> None:
         self._write("UPDATE messages SET state = ?, detail = ? WHERE id = ?", (state, detail, message_id))
 
+    # 읽음 표시: 글 번호를 detail 칸에 적어 둔다 (내 글은 state "ok", 받은 글은 "unread")
+
+    def read_by_peer(self, session_ids) -> None:
+        """상대가 읽은 내 글."""
+        for number in session_ids:
+            self._write("UPDATE messages SET state = 'read', detail = '' "
+                        "WHERE kind = 'mine' AND state = 'ok' AND detail = ?", (str(number),))
+
+    def seen_by_me(self, peer: str, session_ids) -> None:
+        for number in session_ids:
+            self._write("UPDATE messages SET state = '', detail = '' "
+                        "WHERE peer = ? AND kind = 'theirs' AND state = 'unread' AND detail = ?",
+                        (peer, str(number)))
+
     def remember(self, peer: str, name: str) -> None:
         self._write("INSERT OR REPLACE INTO peers VALUES (?, ?)", (peer, name))
 

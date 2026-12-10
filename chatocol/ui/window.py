@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import os
 import queue
+import secrets
 import threading
 import time
 import tkinter as tk
@@ -19,7 +20,8 @@ from chatocol.core.actions import AskUser
 from chatocol.core.discovery import BROADCAST, hello, read_hello_ack
 from chatocol.core.header import DiscardFrame, MsgType, decode
 from chatocol.core.receiver import Phase
-from chatocol.core.text import MAX_TEXT_BYTES
+from chatocol.core.secure import SecureSender
+from chatocol.core.text import MAX_READ_IDS, MAX_TEXT_BYTES, ReadSender
 
 from .chat import Chat
 from .cli import size_text
@@ -45,6 +47,9 @@ class WindowChat(Chat):
         self._text_refs: deque[int] = deque()  # 보내는 중인 글 (보내는 순서대로)
         self._file_refs: deque[int] = deque()  # 보내는 중인 파일
         self.later: dict[bytes, list[tuple[int, str]]] = {}  # 꺼진 상대에게 나중에 보낼 글
+        self.reads: dict[bytes, list[int]] = {}  # 상대에게 알려 줄 "읽은 글 번호"
+        self.read_sending: SecureSender | None = None  # 글과 따로 보내서 서로 안 막는다
+        self._already_read: set[int] = set()  # 전달 확인보다 "읽었어"가 먼저 온 글
 
     def _new_ref(self) -> int:
         self._ref += 1
@@ -55,13 +60,46 @@ class WindowChat(Chat):
         if not text.startswith("→") and "의 이름:" not in text:
             self.events.put(("note", text))
 
-    def on_text(self, src, text):
+    def on_text(self, src, text, session_id=0):
         self.unhide(src)  # 나간 상대가 말을 걸면 다시 보인다
-        self.events.put(("text", src, text))
+        self.events.put(("text", src, text, session_id))
+
+    # ----- 읽음 표시 -----
+
+    def on_read(self, src, session_ids):
+        self._already_read.update(session_ids)
+        self.events.put(("read", src, session_ids))
+
+    def mark_read(self, mac: bytes, session_ids: list[int]) -> None:
+        """내가 본 글. 상대가 켜져 있을 때 알려 준다."""
+        self.reads.setdefault(mac, []).extend(session_ids)
+
+    def _send_reads(self) -> None:
+        if self.read_sending is not None:
+            return
+        mac = next((m for m in self.reads if m not in self.last_seen or self.online(m)), None)
+        if mac is None:
+            return
+        ids = self.reads.pop(mac)
+        if len(ids) > MAX_READ_IDS:
+            self.reads[mac] = ids[MAX_READ_IDS:]
+        sender = ReadSender(ids[:MAX_READ_IDS], mac, secrets.randbits(32))
+        self.read_sending = SecureSender(sender, self.identity, self.peers)
+        self._apply(self.read_sending.start(self.clock()), from_sender=True)
+
+    def _senders(self):
+        return super()._senders() + ([self.read_sending] if self.read_sending else [])
+
+    def _finish_sends(self):
+        super()._finish_sends()
+        if self.read_sending and self.read_sending.result is not None:
+            self.read_sending = None  # 못 보냈어도 조용히 넘어간다
 
     def on_text_sent(self, text, ok, detail):
         ref = self._text_refs.popleft() if self._text_refs else 0
-        self.events.put(("sent", ok, detail, ref))
+        self.events.put(("sent", ok, detail, ref, self.sent_session))
+        if self.sent_session in self._already_read:
+            self.events.put(("read", None, (self.sent_session,)))
 
     # 파일 알림: ("file", 상대, 내가 보냄, 정보, 번호, 상태, 설명)
 
@@ -141,6 +179,7 @@ class WindowChat(Chat):
         super().step(wait)
         self._watch_presence()
         self._send_held()
+        self._send_reads()
 
     def _watch_presence(self) -> None:
         now = self.clock()
@@ -197,6 +236,7 @@ class WindowChat(Chat):
     def drop_later(self, mac: bytes) -> None:
         """기록을 지우거나 방을 나가면 보내려고 갖고 있던 글도 버린다."""
         self.later.pop(mac, None)
+        self.reads.pop(mac, None)
 
     def _send_held(self) -> None:
         for mac in [m for m in self.later if self.online(m)]:
@@ -356,7 +396,7 @@ class Window:
                 continue
             changed = True
             if kind == "text":
-                _, src, text = event
+                src, text = event[1], event[2]
                 self._add(src, "theirs", text)
                 if src != self.target and self.target is not None:
                     self.unread[src] = self.unread.get(src, 0) + 1

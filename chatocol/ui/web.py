@@ -67,6 +67,8 @@ def state_event(chat: WindowChat) -> dict:
 def saved_message(m: dict) -> dict:
     """기록의 한 줄을 화면 모양으로. 파일은 정보가 JSON으로 들어 있다."""
     if m["kind"] not in ("myfile", "theirfile"):
+        if m["state"] in ("ok", "unread") and m["detail"].isdigit():
+            return {**m, "sid": int(m["detail"])}
         return m
     try:
         info = json.loads(m["text"])
@@ -80,13 +82,16 @@ def to_js(event: tuple) -> dict | None:
     """WindowChat이 큐에 넣은 일을 화면이 알아듣는 모양으로."""
     kind = event[0]
     if kind == "text":
-        return {"type": "text", "peer": event[1].hex(), "text": event[2]}
+        return {"type": "text", "peer": event[1].hex(), "text": event[2], "sid": event[3]}
+    if kind == "read":
+        return {"type": "read", "ids": list(event[2])}
     if kind == "mine":
         return {"type": "mine", "peer": event[1].hex(), "text": event[2], "ref": event[3], "state": event[4]}
     if kind == "sending":
         return {"type": "sending", "ref": event[1]}
     if kind == "sent":
-        return {"type": "sent", "ok": event[1], "detail": event[2], "ref": event[3]}
+        return {"type": "sent", "ok": event[1], "detail": event[2], "ref": event[3],
+                "sid": event[4] if len(event) > 4 else 0}
     if kind == "file":
         _, peer, mine, info, ref, state, detail = event
         return {"type": "file", "peer": peer.hex(), "mine": mine, "file": info, "ref": ref,
@@ -120,6 +125,7 @@ class Api:
         self._window = None
         self._alert = alert
         self._sound = settings.sound() if settings else True
+        self._receipts = settings.read_receipts() if settings else True
         self._asked: int | None = None  # 이미 알린 질문
 
     def _notify(self, raw_events: list[tuple], state: dict | None) -> None:
@@ -165,6 +171,19 @@ class Api:
                 self._settings.set_name(name)
             self._window.set_title(f"Chatocol - {name}")
         return self._name
+
+    def set_receipts(self, on):
+        self._receipts = bool(on)
+        if self._settings:
+            self._settings.set_read_receipts(self._receipts)
+
+    def mark_read(self, peer, session_ids):
+        """화면에서 내가 본 글들."""
+        ids = [int(n) for n in session_ids]
+        if self._history:
+            self._history.seen_by_me(str(peer), ids)
+        if self._receipts:
+            self._do(lambda: self._chat.mark_read(bytes.fromhex(peer), ids))
 
     def set_sound(self, on):
         self._sound = bool(on)
@@ -279,13 +298,19 @@ class Api:
             return
         kind, now = event[0], int(time.time() * 1000)
         if kind == "text":
-            self._save(event[1], "theirs", event[2], now)
+            row = self._save(event[1], "theirs", event[2], now)
+            if row is not None:
+                self._history.set_state(row, "unread", str(event[3]))
+        elif kind == "read":
+            self._history.read_by_peer(event[2])
         elif kind == "mine":
             self._remember_row(event[3], self._save(event[1], "mine", event[2], now, event[4]))
         elif kind == "sending" and event[1] in self._rows:
             self._history.set_state(self._rows[event[1]], "sending", "")
         elif kind == "sent" and event[3] in self._rows:
-            self._history.set_state(self._rows.pop(event[3]), "ok" if event[1] else "bad", event[2])
+            number = event[4] if len(event) > 4 else 0  # 글이면 번호가 있다 (읽음 표시용)
+            detail = str(number) if event[1] and number else event[2]
+            self._history.set_state(self._rows.pop(event[3]), "ok" if event[1] else "bad", detail)
         elif kind == "file":
             _, peer, mine, info, ref, state, detail = event
             row = self._save(peer, "myfile" if mine else "theirfile",
@@ -325,6 +350,7 @@ class Api:
         try:
             theme = self._settings.theme() if self._settings else "auto"
             hello = {"type": "hello", "name": self._name, "theme": theme, "sound": self._sound,
+                     "receipts": self._receipts,
                      "folder": os.path.abspath(chat.recv_dir)}
             self._push([hello, self._load_history()])
             while not self._stop.is_set():
