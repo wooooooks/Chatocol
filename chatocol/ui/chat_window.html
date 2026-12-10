@@ -37,7 +37,8 @@ aside { width: 260px; flex: none; background: var(--side); border-right: 1px sol
 .icon:hover { background: var(--fill); }
 .icon:active { transform: scale(.9); }
 .tools { display: flex; gap: 2px; }
-#theme svg { animation: turn .45s cubic-bezier(.3, 1.4, .5, 1); }
+#gear svg { transition: transform .45s cubic-bezier(.3, 1.4, .5, 1); }
+#gear:hover svg { transform: rotate(60deg); }
 #people { list-style: none; flex: 1; overflow-y: auto; padding: 0 8px; }
 .person { display: flex; align-items: center; gap: 10px; padding: 9px 10px; border-radius: 10px; transition: background .18s; animation: appear .4s ease both; }
 .person:hover { background: var(--fill); }
@@ -49,17 +50,36 @@ aside { width: 260px; flex: none; background: var(--side); border-right: 1px sol
 .when { font-size: 11.5px; color: var(--muted); flex: none; }
 .line2 { display: flex; justify-content: space-between; gap: 6px; align-items: center; }
 .preview { font-size: 12.5px; color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.line2 .preview { flex: 1; }
+.wipe { flex: none; height: 20px; min-width: 22px; border-radius: 10px; display: grid; place-items: center; font-size: 11px; font-weight: 600; visibility: hidden; opacity: .8; transition: background .2s, opacity .2s; }
+.person:hover .wipe, .person.on .wipe { visibility: visible; }
+.wipe:hover { opacity: 1; background: rgba(128, 128, 128, .22); }
+.person.on .wipe:hover { background: rgba(255, 255, 255, .25); }
+.wipe svg { width: 15px; height: 15px; }
+.wipe.sure, .person.on .wipe.sure:hover, .wipe.sure:hover { visibility: visible; opacity: 1; background: var(--red); color: #fff; padding: 0 9px; }
 .badge { min-width: 18px; height: 18px; border-radius: 9px; background: var(--blue); color: #fff; font-size: 11px; font-weight: 600; display: grid; place-items: center; padding: 0 5px; flex: none; animation: spring .4s cubic-bezier(.3, 1.6, .5, 1); }
 .person.on .badge { background: #fff; color: var(--blue); }
 .avatar { position: relative; width: 42px; height: 42px; border-radius: 50%; display: grid; place-items: center; color: #fff; font-weight: 600; font-size: 17px; flex: none; background: linear-gradient(#a7adbd, #868c9b); }
 .avatar.online::after { content: ""; position: absolute; right: 0; bottom: 0; width: 11px; height: 11px; border-radius: 50%; background: var(--green); border: 2px solid var(--side); }
-.mine-name { padding: 6px 10px 10px; font-size: 12px; color: var(--muted); border-top: 1px solid var(--line); }
-#me, #savedir { display: flex; align-items: center; justify-content: space-between; gap: 8px; width: 100%; padding: 5px 8px; border-radius: 8px; text-align: left; transition: background .2s; }
-#me:hover, #savedir:hover { background: var(--fill); }
-#me span, #savedir span { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-#me svg, #savedir svg { width: 13px; height: 13px; flex: none; }
-#myname { width: 100%; padding: 4px 8px; border-radius: 8px; border: 1px solid var(--blue); outline: 0; background: var(--bg); color: var(--text); font: inherit; user-select: text; }
-#me[hidden], #myname[hidden] { display: none; }
+/* ----- 설정 ----- */
+#settings { position: fixed; inset: 0; z-index: 8; display: grid; place-items: center; background: rgba(0, 0, 0, .28); animation: fade .2s ease both; }
+#settings[hidden] { display: none; }
+.panel { width: min(380px, calc(100% - 32px)); background: var(--side); border: 1px solid var(--line); border-radius: 16px; box-shadow: 0 20px 60px rgba(0, 0, 0, .25); padding: 14px 16px 16px; animation: sheetUp .38s cubic-bezier(.2, 1.1, .3, 1) both; }
+.panel-top { display: flex; justify-content: space-between; align-items: center; margin-bottom: 12px; }
+.panel-top h2 { font-size: 17px; font-weight: 700; }
+#done { color: var(--blue); font-weight: 600; padding: 4px 8px; border-radius: 8px; }
+#done:hover { background: var(--fill); }
+.label2 { font-size: 11.5px; color: var(--muted); margin: 12px 4px 5px; }
+.box { background: var(--bg); border: 1px solid var(--line); border-radius: 11px; }
+#myname { width: 100%; padding: 9px 12px; outline: 0; color: var(--text); font: inherit; user-select: text; }
+#myname:focus { border-color: var(--blue); }
+.folder-row { display: flex; align-items: center; gap: 8px; padding: 6px 6px 6px 12px; }
+#dirtext { flex: 1; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; font-size: 12.5px; }
+.small { padding: 4px 11px; border-radius: 8px; background: var(--fill); font-size: 12.5px; white-space: nowrap; }
+.small:active { transform: scale(.94); }
+.segments { display: flex; gap: 3px; padding: 3px; }
+.segments button { flex: 1; padding: 6px; border-radius: 8px; font-size: 13px; transition: background .2s, color .2s; }
+.segments button.on { background: var(--blue); color: #fff; font-weight: 600; }
 
 /* ----- 대화 ----- */
 main { flex: 1; display: flex; flex-direction: column; min-width: 0; position: relative; }
@@ -68,10 +88,15 @@ header { position: absolute; top: 0; left: 0; right: 9px; z-index: 2; height: 76
 header .avatar { width: 36px; height: 36px; font-size: 15px; }
 header .avatar.online::after { border-color: var(--bg); width: 10px; height: 10px; }
 header .title { font-size: 12px; font-weight: 500; display: flex; align-items: center; gap: 4px; }
-#clear { position: absolute; right: 14px; top: 23px; height: 30px; min-width: 30px; border-radius: 15px; display: grid; place-items: center; color: var(--muted); font-size: 12px; padding: 0 6px; transition: background .2s, color .2s; }
-#clear:hover { background: var(--fill); color: var(--text); }
-#clear.sure { background: var(--red); color: #fff; padding: 0 12px; }
-#clear svg { width: 17px; height: 17px; color: inherit; stroke-width: 1.8; }
+#unhide { margin: 0 10px 12px; padding: 7px; border-radius: 9px; font-size: 12px; color: var(--muted); }
+#unhide:hover { background: var(--fill); color: var(--text); }
+#unhide[hidden] { display: none; }
+.actions { position: absolute; right: 14px; top: 23px; display: flex; gap: 4px; }
+.actions button { height: 30px; min-width: 30px; border-radius: 15px; display: grid; place-items: center; color: var(--muted); font-size: 12px; padding: 0 6px; transition: background .2s, color .2s; }
+.actions button:hover { background: var(--fill); color: var(--text); }
+.actions button.sure { background: var(--red); color: #fff; padding: 0 12px; }
+.actions svg { width: 17px; height: 17px; stroke-width: 1.8; }
+header .actions svg { color: inherit; }
 header .title svg { width: 11px; height: 11px; color: var(--muted); stroke-width: 2.4; }
 #messages { flex: 1; overflow-y: auto; padding: 88px 18px 10px; display: flex; flex-direction: column; }
 .stamp { align-self: center; color: var(--muted); font-size: 11px; font-weight: 500; margin: 14px 0 8px; }
@@ -146,6 +171,28 @@ footer { display: flex; align-items: center; gap: 10px; padding: 8px 16px 14px; 
 .pill:active { transform: scale(.94); }
 .pill.on { background: var(--blue); color: #fff; }
 #pstatus { margin-left: auto; font-size: 11.5px; color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; font-variant-numeric: tabular-nums; }
+.pill:disabled { opacity: .4; }
+#pbody { flex: 1; display: flex; flex-direction: column; min-height: 0; }
+#pbody[hidden], #flow[hidden] { display: none; }
+#flow { flex: 1; overflow-y: auto; min-height: 0; padding: 16px 20px 24px; animation: appear .3s ease both; }
+.stats { display: flex; gap: 8px; justify-content: center; margin-bottom: 14px; flex-wrap: wrap; }
+.stat { background: var(--fill); border-radius: 12px; padding: 8px 16px; text-align: center; }
+.stat b { display: block; font-size: 17px; font-weight: 700; font-variant-numeric: tabular-nums; }
+.stat span { font-size: 11px; color: var(--muted); }
+.ends, .step { display: grid; grid-template-columns: 74px 1fr; gap: 10px; max-width: 640px; margin: 0 auto; }
+.ends div:last-child { display: flex; justify-content: space-between; font-weight: 700; padding-bottom: 8px; }
+.step { cursor: default; border-radius: 8px; }
+.step:hover { background: var(--fill); }
+.step time { font-size: 11px; color: var(--muted); text-align: right; align-self: center; font-variant-numeric: tabular-nums; }
+.lane { border-left: 2px solid var(--line); border-right: 2px solid var(--line); padding: 5px 0 7px; }
+.says { text-align: center; font-size: 12.5px; margin-bottom: 3px; }
+.says small { color: var(--muted); font-size: 10.5px; margin-left: 6px; }
+.arrow { position: relative; height: 2px; background: var(--blue); margin: 0 2px; }
+.arrow::after { content: ""; position: absolute; right: -1px; top: -4px; border: 5px solid transparent; border-left: 8px solid var(--blue); border-right: 0; }
+.theirs-way .arrow { background: var(--green); }
+.theirs-way .arrow::after { right: auto; left: -1px; border-left: 0; border-right: 8px solid var(--green); }
+.step.bulk .arrow { height: 5px; border-radius: 3px; }
+.step.bulk .arrow::after { top: -2.500px; }
 #plist { flex: 3; overflow-y: auto; min-height: 0; }
 .prow { display: grid; grid-template-columns: 88px 100px 84px 1fr; gap: 8px; padding: 4px 14px; font-size: 12.5px; border-bottom: 1px solid var(--line); white-space: nowrap; }
 .prow span { overflow: hidden; text-overflow: ellipsis; }
@@ -171,6 +218,7 @@ footer { display: flex; align-items: center; gap: 10px; padding: 8px 16px 14px; 
 
 @keyframes sendIn { from { opacity: 0; transform: translateY(26px) scale(.65); } }
 @keyframes receiveIn { from { opacity: 0; transform: translateY(14px) scale(.65); } }
+@keyframes fade { from { opacity: 0; } }
 @keyframes appear { from { opacity: 0; transform: translateY(5px); } }
 @keyframes spring { from { transform: scale(0); } }
 @keyframes turn { from { opacity: 0; transform: rotate(-90deg) scale(.5); } }
@@ -184,27 +232,19 @@ footer { display: flex; align-items: center; gap: 10px; padding: 8px 16px 14px; 
   <div class="top">
     <h1>메시지</h1>
     <div class="tools">
-      <button class="icon" id="theme"></button>
       <button class="icon" id="packetsButton" title="패킷 분석">
         <svg viewBox="0 0 24 24"><path d="M3 12h4l2.500-7 5 14 2.500-7h4"/></svg>
       </button>
       <button class="icon" id="folder" title="받은 파일 폴더 열기">
         <svg viewBox="0 0 24 24"><path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/></svg>
       </button>
+      <button class="icon" id="gear" title="설정">
+        <svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="3"/><path d="M10.300 3h3.400l.500 2.500 1.600.900 2.400-.800 1.700 3-1.900 1.700v1.900l1.900 1.700-1.700 3-2.400-.800-1.600.900-.500 2.500h-3.400l-.500-2.500-1.600-.900-2.400.800-1.700-3 1.900-1.700v-1.900L4.100 8.600l1.700-3 2.400.8 1.600-.9z"/></svg>
+      </button>
     </div>
   </div>
   <ul id="people"></ul>
-  <div class="mine-name">
-    <button id="me" title="눌러서 이름 바꾸기">
-      <span id="metext"></span>
-      <svg viewBox="0 0 24 24"><path d="M4 20l1-4L16.500 4.500a2.100 2.100 0 0 1 3 3L8 19z"/></svg>
-    </button>
-    <input id="myname" maxlength="20" placeholder="새 이름 입력 후 엔터" autocomplete="off" spellcheck="false" hidden>
-    <button id="savedir">
-      <span id="dirtext"></span>
-      <svg viewBox="0 0 24 24"><path d="M9 6l6 6-6 6"/></svg>
-    </button>
-  </div>
+  <button id="unhide" hidden></button>
 </aside>
 <main>
   <header id="header"></header>
@@ -223,9 +263,31 @@ footer { display: flex; align-items: center; gap: 10px; padding: 8px 16px 14px; 
     </div>
   </footer>
 </main>
+<div id="settings" hidden>
+  <div class="panel">
+    <div class="panel-top">
+      <h2>설정</h2>
+      <button id="done">완료</button>
+    </div>
+    <div class="label2">내 이름 (상대에게 보여요)</div>
+    <input class="box" id="myname" maxlength="20" autocomplete="off" spellcheck="false">
+    <div class="label2">받은 파일을 저장할 폴더</div>
+    <div class="box folder-row">
+      <span id="dirtext"></span>
+      <button class="small" id="savedir">바꾸기</button>
+    </div>
+    <div class="label2">화면 테마</div>
+    <div class="box segments" id="themes">
+      <button data-pick="auto">자동</button>
+      <button data-pick="light">라이트</button>
+      <button data-pick="dark">다크</button>
+    </div>
+  </div>
+</div>
 <section id="packets" hidden>
   <div class="pbar">
     <h2>패킷 분석</h2>
+    <button class="pill on" id="pflow" disabled title="패킷을 하나 고르면, 같은 건에 속한 것들을 그림으로 보여줘요">흐름 보기</button>
     <button class="pill" id="ptoggle">멈춤</button>
     <button class="pill" id="pclear">지우기</button>
     <button class="pill" id="psave" title="Wireshark에서 열 수 있는 .pcap 파일">저장</button>
@@ -234,11 +296,14 @@ footer { display: flex; align-items: center; gap: 10px; padding: 8px 16px 14px; 
     <span id="pstatus"></span>
     <button class="pill" id="pclose">닫기</button>
   </div>
-  <div id="plist"></div>
-  <div class="pdetail">
-    <div id="pfields"></div>
-    <div id="phex"></div>
+  <div id="pbody">
+    <div id="plist"></div>
+    <div class="pdetail">
+      <div id="pfields"></div>
+      <div id="phex"></div>
+    </div>
   </div>
+  <div id="flow" hidden></div>
 </section>
 <script>
 // 남이 보낸 글·이름은 항상 textContent로만 넣는다 (HTML로 해석되지 않게)
@@ -267,7 +332,7 @@ function drawPeople() {
     const last = [...list].reverse().find(m => m.kind !== "note");
     return { ...p, preview: last ? last.text : (p.online ? "접속 중" : "자리 비움"), when: last ? (isToday(last.at) ? clock(last.at) : dayText(last.at)) : "" };
   });
-  const key = JSON.stringify([rows, target, unread]);
+  const key = JSON.stringify([rows, target, unread, wiping]);
   if (key === drawnPeople) return;      // 안 바뀌었으면 다시 그리지 않는다 (애니메이션 반복 방지)
   drawnPeople = key;
   $("people").replaceChildren(...rows.map(p => {
@@ -276,11 +341,38 @@ function drawPeople() {
     first.append(el("span", "name", p.name), el("span", "when", p.when));
     second.appendChild(el("span", "preview", p.preview));
     if (unread[p.id]) second.appendChild(el("span", "badge", unread[p.id]));
+    second.appendChild(wipeButton(p.id));
     who.append(first, second);
     li.append(avatar(p), who);
     li.onclick = () => api().select(p.id);
     return li;
   }));
+}
+
+// 목록 칸의 휴지통: 실수하지 않게 두 번 눌러야 지운다.
+// 목록은 자주 다시 그려지므로 "한 번 누른 상태"를 밖에 둔다.
+let wiping = "", wipingTimer = null;
+function wipeButton(peer) {
+  const sure = wiping === peer;
+  const b = el("button", "wipe" + (sure ? " sure" : ""), sure ? "지우기" : undefined);
+  b.title = sure ? "한 번 더 누르면 대화 기록을 지워요" : "대화 기록 지우기";
+  if (!sure) b.innerHTML = '<svg viewBox="0 0 24 24"><path d="M4 7h16M9 7V4h6v3M6 7l1 13h10l1-13"/></svg>';
+  b.onclick = e => {
+    e.stopPropagation();   // 방을 고르는 클릭으로 번지지 않게
+    clearTimeout(wipingTimer);
+    if (!sure) {
+      wiping = peer;
+      wipingTimer = setTimeout(() => { wiping = ""; drawPeople(); }, 3000);
+    } else {
+      wiping = "";
+      delete unread[peer];
+      delete logs[peer];
+      api().clear_history(peer);
+      if (peer === target) drawMessages();
+    }
+    drawPeople();
+  };
+  return b;
 }
 
 function drawHeader() {
@@ -292,35 +384,39 @@ function drawHeader() {
   const title = el("div", "title", p.name);
   title.title = "둘만 읽을 수 있도록 암호화돼요";
   title.insertAdjacentHTML("beforeend", '<svg viewBox="0 0 24 24"><rect x="5" y="11" width="14" height="10" rx="2.5"/><path d="M8 11V7.5a4 4 0 0 1 8 0V11"/></svg>');
-  $("header").replaceChildren(avatar(p), title, clearButton(p.id));
+  $("header").replaceChildren(avatar(p), title, headerButtons(p.id));
 }
 
-// 대화 지우기: 실수하지 않게 두 번 눌러야 지운다
-function clearButton(peer) {
+// 실수하지 않게 두 번 눌러야 실행되는 버튼
+function confirmButton(id, title, icon, sureText, action) {
   const b = el("button");
-  b.id = "clear";
+  b.id = id;
   const rest = () => {
     b.className = "";
-    b.title = "이 대화 기록 지우기";
-    b.innerHTML = '<svg viewBox="0 0 24 24"><path d="M4 7h16M9 7V4h6v3M6 7l1 13h10l1-13"/></svg>';
+    b.title = title;
+    b.innerHTML = '<svg viewBox="0 0 24 24"><path d="' + icon + '"/></svg>';
   };
   rest();
   let timer;
   b.onclick = () => {
     if (b.className !== "sure") {
       b.className = "sure";
-      b.textContent = "대화 지우기";
+      b.textContent = sureText;
       timer = setTimeout(rest, 3000);
       return;
     }
     clearTimeout(timer);
     rest();
-    api().clear_history(peer);
-    logs[peer] = [];
-    drawMessages();
-    drawPeople();
+    action();
   };
   return b;
+}
+
+function headerButtons(peer) {
+  const box = el("div", "actions");
+  box.append(confirmButton("leave", "채팅방 나가기", "M10 4H6a2 2 0 0 0-2 2v12a2 2 0 0 0 2 2h4M16 8l4 4-4 4M20 12H9", "나가기 (기록 삭제)",
+    () => { delete unread[peer]; delete logs[peer]; api().leave(peer); }));
+  return box;
 }
 
 function messageNode(m, fresh) {
@@ -364,9 +460,8 @@ function drawMessages() {
 }
 
 function showFolder(path) {
-  const last = path.split(/[\\/]/).filter(Boolean).pop() || path;
-  $("dirtext").textContent = "받는 폴더  " + last;
-  $("savedir").title = path + "\n눌러서 바꾸기";
+  $("dirtext").textContent = path;
+  $("dirtext").title = path;
 }
 
 function add(peer, message) {
@@ -425,24 +520,17 @@ function drawProgress(items) {
   });
 }
 
-// 테마: 자동(윈도우 설정 따라감) → 라이트 → 다크
-const THEMES = {
-  auto: ["자동", '<circle cx="12" cy="12" r="8.5"/><path d="M12 3.5a8.5 8.5 0 0 1 0 17z" fill="currentColor"/>'],
-  light: ["라이트", '<circle cx="12" cy="12" r="4"/><path d="M12 2.5v2M12 19.5v2M2.5 12h2M19.5 12h2M5.3 5.3l1.4 1.4M17.3 17.3l1.4 1.4M18.7 5.3l-1.4 1.4M6.7 17.3l-1.4 1.4"/>'],
-  dark: ["다크", '<path d="M20 14.5A8.5 8.5 0 0 1 9.5 4a8.5 8.5 0 1 0 10.5 10.5z"/>'],
-};
+// 테마: 자동(윈도우 설정 따라감), 라이트, 다크
 const systemDark = window.matchMedia("(prefers-color-scheme: dark)");
 let theme = "auto";
 function applyTheme() {
   const dark = theme === "dark" || (theme === "auto" && systemDark.matches);
   document.documentElement.dataset.theme = dark ? "dark" : "light";
-  $("theme").title = "화면 테마: " + THEMES[theme][0] + " (눌러서 바꾸기)";
-  $("theme").innerHTML = '<svg viewBox="0 0 24 24">' + THEMES[theme][1] + "</svg>";
+  for (const b of $("themes").children) b.classList.toggle("on", b.dataset.pick === theme);
 }
 systemDark.addEventListener("change", applyTheme);
-$("theme").onclick = () => {
-  const names = Object.keys(THEMES);
-  theme = names[(names.indexOf(theme) + 1) % names.length];
+for (const b of $("themes").children) b.onclick = () => {
+  theme = b.dataset.pick;
   document.body.classList.add("fading");
   setTimeout(() => document.body.classList.remove("fading"), 400);
   applyTheme();
@@ -464,6 +552,8 @@ const handlers = {
       drawMessages();
     }
     drawPeople(); drawHeader(); drawAsk(e.question); drawProgress(e.progress);
+    $("unhide").hidden = !e.hidden;
+    $("unhide").textContent = `나간 상대 ${e.hidden}명 다시 보기`;
   },
   text: e => {
     if (target && e.peer !== target) unread[e.peer] = (unread[e.peer] || 0) + 1;
@@ -511,40 +601,44 @@ $("input").addEventListener("input", updateSend);
 $("send").onclick = () => { send(); $("input").focus(); };
 $("file").onclick = () => api().pick_file();
 $("folder").onclick = () => api().open_folder();
+$("unhide").onclick = () => api().show_hidden();
 $("savedir").onclick = () => api().pick_folder();
 
-// ----- 내 이름 바꾸기 -----
+// ----- 설정 -----
 let myName = "";
-function showName(name) { myName = name; $("metext").textContent = "내 이름  " + name; }
-function editName(editing) {
-  $("me").hidden = editing;
-  $("myname").hidden = !editing;
-}
-$("me").onclick = () => {
-  editName(true);
-  $("myname").value = myName;
-  $("myname").select();
-};
+function showName(name) { myName = name; $("myname").value = name; }
 async function saveName() {
-  if ($("myname").hidden) return;
-  const name = $("myname").value;
-  editName(false);
-  showName(await api().set_name(name));
+  if ($("myname").value !== myName) showName(await api().set_name($("myname").value));
 }
+function closeSettings() {
+  saveName();
+  $("settings").hidden = true;
+  $("input").focus();
+}
+$("gear").onclick = () => { $("myname").value = myName; $("settings").hidden = false; };
+$("done").onclick = closeSettings;
+$("settings").onclick = e => { if (e.target === $("settings")) closeSettings(); };   // 바깥을 누르면 닫기
 $("myname").addEventListener("keydown", e => {
-  if (e.key === "Escape") { editName(false); return; }
   // 한글 조합 중의 엔터는 글자를 완성할 뿐이다. 한 번 더 누르면 저장된다
-  if (e.key === "Enter" && !e.isComposing && e.keyCode !== 229) saveName();
+  if (e.key === "Enter" && !e.isComposing && e.keyCode !== 229) closeSettings();
 });
-$("myname").addEventListener("blur", saveName);   // 다른 곳을 눌러도 저장
+$("myname").addEventListener("blur", saveName);
+document.addEventListener("keydown", e => {
+  if (e.key !== "Escape" || $("settings").hidden) return;
+  $("myname").value = myName;   // Esc는 이름 수정을 취소
+  closeSettings();
+});
 
 // ----- 패킷 분석 -----
-let pTimer = null, pLast = 0, pHide = false, pHideHello = true,pPicked = 0, pBusy = false, pNotice = "", pNoticeUntil = 0;
+let pGeneration = 0, pTimer = null, pLast = 0, pHide = false, pHideHello = true,pPicked = 0, pBusy = false, pNotice = "", pNoticeUntil = 0;
 
 function pHint(text) { $("plist").replaceChildren(el("div", "phint", text)); }
 
 function pReset() {
+  pGeneration++;
   pLast = 0; pPicked = 0;
+  $("pflow").disabled = true;
+  closeFlow();
   pHint("아직 주고받은 프레임이 없어요. 메시지를 보내면 여기에 나타나요.");
   $("pfields").replaceChildren(); $("phex").replaceChildren();
 }
@@ -552,8 +646,10 @@ function pReset() {
 async function pPoll() {
   if (pBusy) return;
   pBusy = true;
+  const generation = pGeneration;
   try {
     const data = await api().packets_rows(pLast, pHide, pHideHello);
+    if (generation !== pGeneration) return;   // 기다리는 동안 지우거나 거르는 조건이 바뀜
     pLast = data.last;
     if (data.rows.length) {
       const list = $("plist");
@@ -584,6 +680,7 @@ function pRow(r) {
 
 async function pShow(n) {
   pPicked = n;
+  $("pflow").disabled = false;
   const d = await api().packets_detail(n);
   if (!d || pPicked !== n) return;
   const bytes = d.hex.match(/../g);
@@ -651,6 +748,55 @@ $("phello").onclick = () => {
   pReset();
   pPoll();
 };
+
+// ----- 흐름 그림 -----
+const sizeText = n => n >= 1048576 ? (n / 1048576).toFixed(1) + "MB" : n >= 1024 ? (n / 1024).toFixed(1) + "KB" : n + "B";
+
+function closeFlow() {
+  $("flow").hidden = true;
+  $("pbody").hidden = false;
+  $("pflow").textContent = "흐름 보기";
+}
+
+async function openFlow() {
+  const flow = await api().packets_flow(pPicked);
+  if (!flow) return;
+  const peer = people.find(p => p.id === flow.peer);
+  const parts = [];
+  if (flow.stats) {
+    const s = flow.stats, box = el("div", "stats");
+    for (const [value, label] of [
+      [sizeText(s.bytes), "파일 크기"], [s.seconds + "초", "조각 보낸 시간"],
+      [s.speed ? sizeText(s.speed) + "/s" : "-", "속도"],
+      [s.resent_percent + "%", `다시 보냄 (${s.resent.toLocaleString()}개)`],
+    ]) {
+      const card = el("div", "stat");
+      card.append(el("b", "", value), el("span", "", label));
+      box.appendChild(card);
+    }
+    parts.push(box);
+  }
+  const ends = el("div", "ends"), names = el("div");
+  names.append(el("span", "", "나"), el("span", "", peer ? peer.name : "모두"));
+  ends.append(el("div"), names);
+  parts.push(ends);
+  for (const s of flow.steps) {
+    const row = el("div", "step" + (s.mine ? "" : " theirs-way") + (s.bulk ? " bulk" : ""));
+    const lane = el("div", "lane"), says = el("div", "says", (s.locked ? "🔒 " : "") + s.says);
+    says.appendChild(el("small", "", s.bulk ? "" : s.kind + (s.count > 1 ? ` × ${s.count}번` : "")));
+    lane.append(says, el("div", "arrow"));
+    row.append(el("time", "", s.ms < 1000 ? s.ms + "ms" : (s.ms / 1000).toFixed(2) + "초"), lane);
+    row.title = "눌러서 이 패킷 자세히 보기";
+    row.onclick = () => { closeFlow(); pShow(s.n); };
+    parts.push(row);
+  }
+  $("flow").replaceChildren(...parts);
+  $("flow").scrollTop = 0;
+  $("flow").hidden = false;
+  $("pbody").hidden = true;
+  $("pflow").textContent = "목록으로";
+}
+$("pflow").onclick = () => $("flow").hidden ? openFlow() : closeFlow();
 
 drawEmpty(); drawHeader();
 window.addEventListener("pywebviewready", () => { api().ready(); $("input").focus(); });

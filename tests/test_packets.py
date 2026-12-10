@@ -1,7 +1,7 @@
 import unittest
 
 from chatocol.core import discovery
-from chatocol.core.header import MsgType
+from chatocol.core.header import FLAG_ENCRYPTED, Header, MsgType, encode
 from chatocol.ui import packets
 from chatocol.ui.packets import PacketLog
 
@@ -10,6 +10,11 @@ ME, YOU = b"\xaa" * 6, b"\xbb" * 6
 
 def frame(src, dst, sid=1):
     return dst + src + b"\x88\xb5" + discovery.hello(sid)
+
+
+def message(kind, seq=0, reply=False, body=b"x" * 20):
+    src, dst = (YOU, ME) if reply else (ME, YOU)
+    return dst + src + b"\x88\xb5" + encode(Header(kind, 5, seq, FLAG_ENCRYPTED), body)
 
 
 class FakeCapture:
@@ -90,12 +95,51 @@ class PacketLogTest(unittest.TestCase):
         self.add(frame(ME, YOU, 3))
         self.assertEqual([r["n"] for r in self.log.rows(0, False)["rows"]], [2])
 
+    def keep_only(self, **limits):
+        old = dict(packets.KEEP)
+        packets.KEEP.update(limits)
+        self.addCleanup(packets.KEEP.update, old)
+
     def test_old_frames_are_dropped(self):
+        self.keep_only(hello=3)
         self.log.start()
-        old, packets.MAX_FRAMES = packets.MAX_FRAMES, 3
-        self.addCleanup(setattr, packets, "MAX_FRAMES", old)
         self.add(*[frame(ME, YOU, i) for i in range(5)])
         self.assertEqual(self.log.count(), 3)
+
+    def test_chunks_and_hellos_do_not_push_out_the_conversation(self):
+        self.keep_only(hello=2, bulk=2)
+        self.log.start()
+        self.add(message(MsgType.OFFER))
+        self.add(*[message(MsgType.DATA, seq=i) for i in range(10)])
+        self.add(*[frame(ME, YOU, i) for i in range(10)])
+        self.assertEqual([r["kind"] for r in self.log.rows(0, False)["rows"]],
+                         ["OFFER", "DATA", "DATA", "HELLO", "HELLO"])
+
+    def test_flow_collects_one_session_and_groups_chunks(self):
+        self.log.start()
+        self.add(message(MsgType.KEY_INIT), message(MsgType.KEY_RESP, reply=True),
+                 message(MsgType.OFFER), message(MsgType.OFFER), frame(ME, YOU, 99),
+                 message(MsgType.ACCEPT, reply=True),
+                 message(MsgType.DATA, seq=0), message(MsgType.DATA, seq=1),
+                 message(MsgType.ACK, seq=1, reply=True), message(MsgType.DATA, seq=2),
+                 message(MsgType.END, seq=3))
+        flow = self.log.flow(1)
+        self.assertEqual([s["kind"] for s in flow["steps"]],
+                         ["KEY_INIT", "KEY_RESP", "OFFER", "ACCEPT", "DATA", "END"])
+        offer, chunks = flow["steps"][2], flow["steps"][4]
+        self.assertEqual(offer["count"], 2)
+        self.assertEqual((chunks["data"], chunks["acks"], chunks["mine"]), (3, 1, True))
+        self.assertEqual(flow["peer"], YOU.hex())
+        self.assertIsNone(self.log.flow(999))
+
+    def test_transfer_stats(self):
+        self.log.start()
+        for when, seq in ((10.0, 0), (10.5, 1), (11.0, 1), (12.0, 2)):  # 1번을 한 번 다시 보냄
+            self.capture.waiting.append((when, message(MsgType.DATA, seq=seq, body=bytes(1016))))
+        self.log.pump()
+        stats = self.log.flow(1)["stats"]
+        self.assertEqual((stats["chunks"], stats["resent"], stats["resent_percent"]), (3, 1, 25.0))
+        self.assertEqual((stats["bytes"], stats["seconds"], stats["speed"]), (3000, 2.0, 1500))
 
     def test_save_and_close(self):
         self.log.start()

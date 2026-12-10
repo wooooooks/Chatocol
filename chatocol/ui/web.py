@@ -58,6 +58,7 @@ def state_event(chat: WindowChat) -> dict:
         "people": [{"id": mac.hex(), "name": name, "online": online} for name, mac, online in people],
         "question": question_data(question, chat.name_of),
         "progress": progress_data(chat),
+        "hidden": len(chat.hidden),
     }
 
 
@@ -153,6 +154,12 @@ class Api:
         if self._history:
             self._history.clear(str(peer))
 
+    def leave(self, peer):
+        self._do(lambda: self._chat.leave(bytes.fromhex(peer)))
+
+    def show_hidden(self):
+        self._do(self._chat.unhide_all)
+
     def open_folder(self):
         os.makedirs(self._chat.recv_dir, exist_ok=True)
         os.startfile(os.path.abspath(self._chat.recv_dir))
@@ -167,6 +174,9 @@ class Api:
 
     def packets_detail(self, number):
         return self._packets.detail(int(number))
+
+    def packets_flow(self, number):
+        return self._packets.flow(int(number))
 
     def packets_toggle(self):
         return self._packets.toggle()
@@ -193,6 +203,9 @@ class Api:
     def _load_history(self) -> dict:
         """기록을 읽어 지난 상대를 목록에 올리고, 화면에 보낼 모양으로 돌려준다."""
         saved = self._history.load() if self._history else []
+        if self._history:
+            self._chat.hidden = {bytes.fromhex(peer) for peer in self._history.hidden()}
+            saved = [s for s in saved if bytes.fromhex(s[0]) not in self._chat.hidden]
         self._chat.restore([(bytes.fromhex(peer), name) for peer, name, _ in saved])
         self._saved_names = {peer: name for peer, name, _ in saved}
         return {"type": "history", "logs": {peer: messages for peer, _, messages in saved}}
@@ -209,6 +222,11 @@ class Api:
             message_id = self._unconfirmed.popleft()
             if message_id is not None:
                 self._history.set_state(message_id, "ok" if event[1] else "bad", event[2])
+        elif kind == "left":
+            self._history.clear(event[1].hex())
+            self._history.hide(event[1].hex())
+        elif kind == "unhide":
+            self._history.unhide(event[1].hex())
         elif kind == "note" and event[1].startswith("(파일") and self._chat.target:
             self._save(self._chat.target, "note", event[1].strip("()"), now)
 

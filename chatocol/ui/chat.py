@@ -292,7 +292,9 @@ class Chat:
                 else:
                     self.show(f"(파일 받기 실패: {act.detail} - {reason_text(act.reason)})")
             elif isinstance(act, Log):
-                self.show(act.text)
+                # 해석 못 해 버린 프레임은 대화창에 쓰지 않는다 (패킷 분석에는 빨갛게 보인다)
+                if not act.text.startswith(("[A] 버림", "[B] 버림")):
+                    self.show(act.text)
 
 
 def printable(text: str) -> str:

@@ -59,6 +59,26 @@ class PresenceTest(unittest.TestCase):
         self.assertEqual(len(back), 1)
         self.assertIn("다시 들어왔어요", back[0])
 
+    def test_leaving_a_room_hides_the_peer(self):
+        self.hear()
+        self.chat.leave(YOU)
+        self.hear()  # 접속 신호만으로는 다시 나타나지 않는다
+        target, people, _, _ = self.chat.state()
+        self.assertEqual((target, people), (None, ()))
+        self.assertFalse(self.chat.send_text("안녕"))
+
+    def test_left_peer_comes_back_with_a_message(self):
+        self.hear()
+        self.chat.leave(YOU)
+        self.chat.on_text(YOU, "저기요")
+        target, people, _, _ = self.chat.state()
+        self.assertEqual((target, [p[1] for p in people]), (YOU, [YOU]))
+
+    def test_strange_frames_do_not_show_in_the_chat(self):
+        self.wire.incoming.append((YOU, b"N" * 46))  # Chatocol이 아닌 데이터
+        self.chat.step(0)
+        self.assertTrue(self.chat.events.empty())
+
     def test_new_name_is_answered(self):
         self.chat.rename("김대리")
         self.hear()

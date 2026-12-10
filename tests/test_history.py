@@ -46,6 +46,13 @@ class HistoryTest(unittest.TestCase):
         with open(self.path, "rb") as f:
             self.assertNotIn(b"SECRETWORD", f.read())
 
+    def test_left_rooms_are_remembered(self):
+        self.history.hide("bb")
+        self.history.hide("bb")
+        self.history.hide("cc")
+        self.history.unhide("cc")
+        self.assertEqual(self.open().hidden(), ["bb"])
+
     def test_errors_do_not_escape(self):
         self.history.close()
         self.assertIsNone(self.history.add("bb", "mine", "x", 1))

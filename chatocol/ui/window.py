@@ -35,6 +35,7 @@ class WindowChat(Chat):
         self.events = events
         super().__init__(*args, show=self._note, **kwargs)
         self.last_seen: dict[bytes, float] = {}
+        self.hidden: set[bytes] = set()  # 내가 채팅방을 나간 상대
         self._online: dict[bytes, bool] = {}  # 바뀌는 순간을 알려 주려고 직전 상태를 기억
         self._next_presence = 0.0
 
@@ -44,23 +45,52 @@ class WindowChat(Chat):
             self.events.put(("note", text))
 
     def on_text(self, src, text):
+        self.unhide(src)  # 나간 상대가 말을 걸면 다시 보인다
         self.events.put(("text", src, text))
 
     def on_text_sent(self, text, ok, detail):
         self.events.put(("sent", ok, detail))
 
     def on_question(self, act):
-        pass  # 창은 state()에서 질문을 읽어 간다
+        if isinstance(act, AskUser):
+            self.unhide(act.src)  # 질문 자체는 창이 state()에서 읽어 간다
+
+    def leave(self, mac: bytes) -> None:
+        """채팅방 나가기: 목록에서 빼고, 기록은 events를 받는 쪽이 지운다."""
+        self.hidden.add(mac)
+        if self.target == mac:
+            others = [m for m, seen in self.last_seen.items() if m not in self.hidden]
+            self.target = max(others, key=self.last_seen.get, default=None)
+        self.events.put(("left", mac))
+
+    def unhide(self, mac: bytes) -> None:
+        if mac in self.hidden:
+            self.hidden.discard(mac)
+            self.events.put(("unhide", mac))
+            if self.target is None:
+                self.target = mac
+
+    def unhide_all(self) -> None:
+        for mac in list(self.hidden):
+            self.unhide(mac)
+
+    def _need_target(self) -> bool:
+        # 창에서는 상대를 알아서 찾아 고르지 않는다 (나간 상대가 골라질 수 있다)
+        if self.target is None:
+            self.show("(보낼 상대가 없습니다. 왼쪽에서 상대를 골라 주세요)")
+        return self.target is not None
 
     def _notice(self, src, payload):
         super()._notice(src, payload)
+        if self.target in self.hidden:  # 접속 신호만으로는 나간 방을 다시 열지 않는다
+            self.target = None
         if src in self.last_seen:  # 무엇이든 왔으면 켜져 있는 것 (파일 전송 중 오해 방지)
             self.last_seen[src] = self.clock()
         name = read_hello_ack(payload, self._name_session)
         if name is not None:
             self.names[src] = name
             self.last_seen[src] = self.clock()
-            if self.target is None:
+            if self.target is None and src not in self.hidden:
                 self.target = src
         else:
             try:
@@ -86,7 +116,7 @@ class WindowChat(Chat):
             online = now - seen < OFFLINE_AFTER
             before = self._online.get(mac)
             self._online[mac] = online
-            if before is not None and before != online:  # 처음 본 상대는 알리지 않는다
+            if before is not None and before != online and mac not in self.hidden:  # 처음 본 상대는 알리지 않는다
                 what = "다시 들어왔어요" if online else "나갔어요"
                 self.events.put(("presence", mac, f"{self.name_of(mac)} 님이 {what}"))
 
@@ -128,6 +158,7 @@ class WindowChat(Chat):
         now = self.clock()
         people = tuple(sorted(
             (self.name_of(mac), mac, now - seen < OFFLINE_AFTER) for mac, seen in self.last_seen.items()
+            if mac not in self.hidden
         ))
         question = self.questions[0][1] if self.questions else None
         progress = []

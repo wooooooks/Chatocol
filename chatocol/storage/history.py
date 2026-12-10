@@ -21,6 +21,7 @@ CREATE TABLE IF NOT EXISTS messages (
 );
 CREATE INDEX IF NOT EXISTS by_peer ON messages (peer, id);
 CREATE TABLE IF NOT EXISTS peers (peer TEXT PRIMARY KEY, name TEXT NOT NULL);
+CREATE TABLE IF NOT EXISTS hidden (peer TEXT PRIMARY KEY);
 """
 
 
@@ -50,6 +51,20 @@ class History:
 
     def clear(self, peer: str) -> None:
         self._write("DELETE FROM messages WHERE peer = ?", (peer,))
+
+    def hide(self, peer: str) -> None:
+        """채팅방을 나간 상대. 목록에 보이지 않게 기억한다."""
+        self._write("INSERT OR IGNORE INTO hidden VALUES (?)", (peer,))
+
+    def unhide(self, peer: str) -> None:
+        self._write("DELETE FROM hidden WHERE peer = ?", (peer,))
+
+    def hidden(self) -> list[str]:
+        with self._lock:
+            try:
+                return [peer for (peer,) in self._db.execute("SELECT peer FROM hidden")]
+            except sqlite3.Error:
+                return []
 
     def load(self) -> list[tuple[str, str, list[dict]]]:
         """대화가 있는 상대를 최근 순으로: (상대, 이름, 메시지들)."""
