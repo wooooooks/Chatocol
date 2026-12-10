@@ -15,7 +15,7 @@ from chatocol.core.dissect import Dissector, Frame, mac_text
 from chatocol.core.header import DiscardFrame, Header, MsgType, decode
 
 # 종류별로 따로 보관한다. 파일 조각이나 접속 신호가 많아도 대화 흐름이 밀려나지 않게.
-KEEP = {"main": 3_000, "bulk": 10_000, "hello": 200}
+KEEP = {"main": 3_000, "bulk": 10_000, "hello": 200, "junk": 300}
 PAGE_ROWS = 300  # 화면에 한 번에 보내는 줄 수
 MAX_STEPS = 200  # 흐름 그림의 최대 줄 수
 KEEP_TRANSFERS = 200  # 통계를 기억하는 파일 전송 수
@@ -34,6 +34,8 @@ SAYS = {
 
 
 def _bucket(kind: str) -> str:
+    if kind == "?":  # 해석 못 한 것 (남의 데이터)
+        return "junk"
     if kind in ("DATA", "ACK"):
         return "bulk"
     return "hello" if kind in ("HELLO", "HELLO_ACK") else "main"

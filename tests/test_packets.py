@@ -115,6 +115,13 @@ class PacketLogTest(unittest.TestCase):
         self.assertEqual([r["kind"] for r in self.log.rows(0, False)["rows"]],
                          ["OFFER", "DATA", "DATA", "HELLO", "HELLO"])
 
+    def test_strange_frames_do_not_push_out_the_conversation(self):
+        self.keep_only(junk=2)
+        self.log.start()
+        self.add(message(MsgType.OFFER))
+        self.add(*[YOU + ME + b"\x88\xb5" + b"N" * 46 for _ in range(10)])
+        self.assertEqual([r["kind"] for r in self.log.rows(0, False)["rows"]], ["OFFER", "?", "?"])
+
     def test_flow_collects_one_session_and_groups_chunks(self):
         self.log.start()
         self.add(message(MsgType.KEY_INIT), message(MsgType.KEY_RESP, reply=True),

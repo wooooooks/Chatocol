@@ -19,6 +19,7 @@ from chatocol.core.discovery import clean_name_text
 from chatocol.core.receiver import Phase
 
 from .cli import size_text
+from .notify import alert
 from .window import WindowChat
 
 PAGE = Path(__file__).with_name("chat_window.html")
@@ -75,8 +76,8 @@ def to_js(event: tuple) -> dict | None:
         return {"type": "note", "text": event[1].strip("()")}
     if kind == "folder":
         return {"type": "folder", "path": event[1]}
-    if kind == "presence":
-        return {"type": "presence", "peer": event[1].hex(), "text": event[2]}
+    if kind in ("presence", "filenote"):
+        return {"type": kind, "peer": event[1].hex(), "text": event[2]}
     if kind == "restore":
         return {"type": "restore", "text": event[1]}
     return None
@@ -98,6 +99,20 @@ class Api:
         self._ready = threading.Event()
         self._stop = threading.Event()
         self._window = None
+        self._alert = alert
+        self._sound = settings.sound() if settings else True
+        self._asked: int | None = None  # 이미 알린 질문
+
+    def _notify(self, raw_events: list[tuple], state: dict | None) -> None:
+        """새 글이나 새 질문(파일 받을까요?)이 왔으면 알린다."""
+        news = any(e[0] == "text" for e in raw_events)
+        if state:
+            question = state["question"]
+            asked = question["id"] if question else None
+            news |= asked is not None and asked != self._asked
+            self._asked = asked
+        if news:
+            self._alert(f"Chatocol - {self._name}", self._sound)
 
     def _do(self, command) -> None:
         with self._lock:
@@ -131,6 +146,11 @@ class Api:
                 self._settings.set_name(name)
             self._window.set_title(f"Chatocol - {name}")
         return self._name
+
+    def set_sound(self, on):
+        self._sound = bool(on)
+        if self._settings:
+            self._settings.set_sound(self._sound)
 
     def set_theme(self, theme):
         if self._settings:
@@ -227,8 +247,8 @@ class Api:
             self._history.hide(event[1].hex())
         elif kind == "unhide":
             self._history.unhide(event[1].hex())
-        elif kind == "note" and event[1].startswith("(파일") and self._chat.target:
-            self._save(self._chat.target, "note", event[1].strip("()"), now)
+        elif kind == "filenote":
+            self._save(event[1], "note", event[2], now)
 
     def _save(self, mac: bytes, kind: str, text: str, at: int, state: str = ""):
         peer, name = mac.hex(), self._chat.names.get(mac, "")
@@ -250,7 +270,7 @@ class Api:
         last_check, last_state = 0.0, None
         try:
             theme = self._settings.theme() if self._settings else "auto"
-            hello = {"type": "hello", "name": self._name, "theme": theme,
+            hello = {"type": "hello", "name": self._name, "theme": theme, "sound": self._sound,
                      "folder": os.path.abspath(chat.recv_dir)}
             self._push([hello, self._load_history()])
             while not self._stop.is_set():
@@ -261,9 +281,10 @@ class Api:
                 chat.step()
                 if self._packets:
                     self._packets.pump()
-                out = []
+                out, arrived, changed = [], [], None
                 while not chat.events.empty():
                     raw = chat.events.get()
+                    arrived.append(raw)
                     self._record(raw)
                     event = to_js(raw)
                     if event:
@@ -272,8 +293,9 @@ class Api:
                     last_check = time.monotonic()
                     state = state_event(chat)
                     if state != last_state:
-                        last_state = state
+                        last_state = changed = state
                         out.insert(0, state)
+                self._notify(arrived, changed)
                 if out:
                     self._push(out)
         except Exception as e:  # 뒤에서 조용히 멈추지 않고 알려 준다

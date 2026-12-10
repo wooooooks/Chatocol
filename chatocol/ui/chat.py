@@ -56,6 +56,8 @@ class Chat:
         self.file_outbox: deque[tuple[bytes, str]] = deque()  # 보낼 (상대, 파일 경로)
         self.file_sending: Optional[SecureSender] = None
         self.file_name = ""
+        self.file_peer: Optional[bytes] = None  # 지금 파일을 보내는 상대
+        self._file_from: dict[int, bytes] = {}  # 받겠냐고 물어본 파일의 세션 → 보낸 사람
         self.questions: deque[tuple[str, object]] = deque()  # ("in"|"out", AskUser/AskTrust)
         # 이름을 아직 모르는 상대 → [남은 횟수, 다음에 물어볼 시각]
         self._asking_name: dict[bytes, list] = {}
@@ -108,7 +110,7 @@ class Chat:
         if not self._need_target():
             return False
         self.file_outbox.append((self.target, path))
-        self.show(f"(파일 보내기: {os.path.basename(path)} - 상대가 수락하면 시작합니다)")
+        self.on_file_note(self.target, f"(파일 보내기: {os.path.basename(path)} - 상대가 수락하면 시작합니다)")
         return True
 
     def _need_target(self) -> bool:
@@ -160,6 +162,7 @@ class Chat:
         if self.file_sending is None and self.file_outbox:
             dst, path = self.file_outbox.popleft()
             self.file_name = os.path.basename(path)
+            self.file_peer = dst
             try:
                 plain = Sender(self.store, path, self.file_name, dst, secrets.randbits(32),
                                self.transport.max_payload)
@@ -211,7 +214,12 @@ class Chat:
         self.show("  ✓ 전달됨" if ok else f"  (전달 실패: {detail}) {text}")
 
     def on_file_sent(self, name: str, ok: bool, detail: str) -> None:
-        self.show(f"(파일 전달됨: {name})" if ok else f"(파일 전달 실패: {name} - {detail})")
+        self.on_file_note(self.file_peer,
+                          f"(파일 전달됨: {name})" if ok else f"(파일 전달 실패: {name} - {detail})")
+
+    def on_file_note(self, peer: Optional[bytes], text: str) -> None:
+        """어떤 상대와의 파일 주고받기에 대한 알림."""
+        self.show(text)
 
     def on_question(self, act) -> None:
         if isinstance(act, AskUser):
@@ -283,14 +291,16 @@ class Chat:
                 self.questions.append((side, act))
                 self.on_question(act)
             elif isinstance(act, AskUser):
+                self._file_from[act.session_id] = act.src
                 self.questions.append(("in", act))
                 self.on_question(act)
             elif isinstance(act, Finished) and not from_sender:
                 self.questions = deque(q for q in self.questions if q[1].session_id != act.session_id)
+                peer = self._file_from.pop(act.session_id, None)
                 if act.ok:
-                    self.show(f"(파일 저장: {os.path.join(self.recv_dir, act.saved_name or '')})")
+                    self.on_file_note(peer, f"(파일 저장: {os.path.join(self.recv_dir, act.saved_name or '')})")
                 else:
-                    self.show(f"(파일 받기 실패: {act.detail} - {reason_text(act.reason)})")
+                    self.on_file_note(peer, f"(파일 받기 실패: {act.detail} - {reason_text(act.reason)})")
             elif isinstance(act, Log):
                 # 해석 못 해 버린 프레임은 대화창에 쓰지 않는다 (패킷 분석에는 빨갛게 보인다)
                 if not act.text.startswith(("[A] 버림", "[B] 버림")):

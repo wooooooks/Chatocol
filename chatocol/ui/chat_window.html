@@ -276,6 +276,11 @@ footer { display: flex; align-items: center; gap: 10px; padding: 8px 16px 14px; 
       <span id="dirtext"></span>
       <button class="small" id="savedir">바꾸기</button>
     </div>
+    <div class="label2">새 메시지 알림 소리</div>
+    <div class="box segments" id="sounds">
+      <button data-on="1">켜기</button>
+      <button data-on="">끄기</button>
+    </div>
     <div class="label2">화면 테마</div>
     <div class="box segments" id="themes">
       <button data-pick="auto">자동</button>
@@ -539,10 +544,11 @@ for (const b of $("themes").children) b.onclick = () => {
 applyTheme();
 
 const handlers = {
-  hello: e => { showName(e.name); showFolder(e.folder); theme = e.theme; applyTheme(); },
+  hello: e => { showName(e.name); showFolder(e.folder); showSound(e.sound); theme = e.theme; applyTheme(); },
   history: e => { Object.assign(logs, e.logs); drawMessages(); drawPeople(); },
   folder: e => showFolder(e.path),
   presence: e => add(e.peer, { kind: "note", text: e.text }),
+  filenote: e => add(e.peer, { kind: "note", text: e.text }),
   state: e => {
     people = e.people;
     if (e.target !== target) {
@@ -605,6 +611,13 @@ $("unhide").onclick = () => api().show_hidden();
 $("savedir").onclick = () => api().pick_folder();
 
 // ----- 설정 -----
+function showSound(on) {
+  for (const b of $("sounds").children) b.classList.toggle("on", !!b.dataset.on === on);
+}
+for (const b of $("sounds").children) b.onclick = () => {
+  showSound(!!b.dataset.on);
+  api().set_sound(!!b.dataset.on);
+};
 let myName = "";
 function showName(name) { myName = name; $("myname").value = name; }
 async function saveName() {

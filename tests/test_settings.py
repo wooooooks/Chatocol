@@ -31,6 +31,11 @@ class SettingsTest(unittest.TestCase):
         settings.set_theme("dark")
         self.assertEqual((Settings(self.folder).name(), Settings(self.folder).theme()), ("김대리", "dark"))
 
+    def test_sound_is_on_until_turned_off(self):
+        self.assertTrue(Settings(self.folder).sound())
+        Settings(self.folder).set_sound(False)
+        self.assertFalse(Settings(self.folder).sound())
+
     def test_broken_file_falls_back_to_auto(self):
         for broken in ("{", "[]", '{"theme": 3}'):
             Path(self.folder, "settings.json").write_text(broken, encoding="utf-8")

@@ -40,6 +40,13 @@ class Settings:
     def set_recv_dir(self, path: str) -> None:
         self._save("recv_dir", path)
 
+    def sound(self) -> bool:
+        """새 메시지 알림 소리. 끈 적 없으면 켜짐."""
+        return self._load().get("sound") is not False
+
+    def set_sound(self, on: bool) -> None:
+        self._save("sound", on)
+
     def _load(self) -> dict:
         try:
             data = json.loads(self._file.read_text(encoding="utf-8"))
@@ -47,7 +54,7 @@ class Settings:
             return {}
         return data if isinstance(data, dict) else {}
 
-    def _save(self, key: str, value: str) -> None:
+    def _save(self, key: str, value: str | bool) -> None:
         data = self._load()
         data[key] = value
         try:

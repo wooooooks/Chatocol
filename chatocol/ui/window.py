@@ -48,6 +48,12 @@ class WindowChat(Chat):
         self.unhide(src)  # 나간 상대가 말을 걸면 다시 보인다
         self.events.put(("text", src, text))
 
+    def on_file_note(self, peer, text):
+        if peer is None:
+            self.show(text)
+        else:
+            self.events.put(("filenote", peer, text.strip("()")))
+
     def on_text_sent(self, text, ok, detail):
         self.events.put(("sent", ok, detail))
 
@@ -312,7 +318,7 @@ class Window:
                 entry["ok"] = event[1]
             elif kind == "note":
                 self._add(self.target, "note", event[1].strip("()"))
-            elif kind == "presence":
+            elif kind in ("presence", "filenote"):
                 self._add(event[1], "note", event[2])
             elif kind == "restore" and not self.entry.get():
                 self.entry.insert(0, event[1])
