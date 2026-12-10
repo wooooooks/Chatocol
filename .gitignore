@@ -21,3 +21,13 @@ dist/
 # 내 PC에만 두는 문서
 명세서.md
 이어하기.md
+docs/구성도.html
+docs/와이파이_문제해결.html
+docs/채팅창_미리보기.png
+docs/채팅창_미리보기_다크.png
+scripts/step0.py
+scripts/connect_bssid.py
+chat.bat
+send.bat
+receive.bat
+viewer.bat
