@@ -44,6 +44,8 @@ class MsgType(IntEnum):
     KEY_RESP = 0x11
     HELLO = 0x12
     HELLO_ACK = 0x13
+    TEXT = 0x20
+    TEXT_ACK = 0x21
 
 
 class Reason(IntEnum):

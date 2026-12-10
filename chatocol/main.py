@@ -7,6 +7,7 @@
   python -m chatocol list
   python -m chatocol recv [--dir received] [--once] [--yes] [--name 이름]
   python -m chatocol send <파일>                 # 상대를 자동으로 찾아 고른다
+  python -m chatocol chat                        # 채팅 (양쪽 PC에서 켠다)
   (--mac <내 MAC>, --to <상대 MAC> 으로 직접 지정할 수도 있다)
   윈도우: receive.bat 더블클릭 = 받기, send.bat 위에 파일 끌어다 놓기 = 보내기
   python -m chatocol view [--mac <내 MAC>]      # 관찰창 (주고받는 프레임 보기)
@@ -39,6 +40,11 @@ def main(argv: list[str] | None = None) -> int:
     r.add_argument("--dir", default="received", help="저장 폴더 (기본: received)")
     r.add_argument("--once", action="store_true", help="한 건 받으면 종료")
     r.add_argument("--yes", action="store_true", help="묻지 않고 자동 수락 (테스트용)")
+
+    c = sub.add_parser("chat", help="채팅")
+    c.add_argument("--mac", help="이 PC 어댑터 MAC (생략하면 기본 어댑터)")
+    c.add_argument("--name", default=platform.node(), help="상대에게 보일 이름 (기본: 컴퓨터 이름)")
+    c.add_argument("--dir", default="received", help="받은 파일 저장 폴더")
 
     v = sub.add_parser("view", help="관찰창: 주고받는 프레임 보기")
     v.add_argument("--mac", help="이 PC 어댑터 MAC (생략하면 기본 어댑터)")
@@ -92,6 +98,10 @@ def main(argv: list[str] | None = None) -> int:
                 store.close()
         store = DiskStore(args.dir)
         try:
+            if args.cmd == "chat":
+                from chatocol.ui.chat import Chat, run_chat
+
+                return run_chat(Chat(transport, store, args.dir, identity, keys, args.name))
             return cli.receive(
                 transport, store, args.dir, identity, keys,
                 auto_accept=args.yes, once=args.once, name=args.name,

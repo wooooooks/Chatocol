@@ -36,12 +36,20 @@ class AskUser:
 
 @dataclass(frozen=True)
 class AskTrust:
-    """보내는 쪽: 처음 만난 상대의 번호가 맞는지 사용자에게 묻기."""
+    """처음 만난 상대의 번호가 맞는지 사용자에게 묻기 (파일 보내기, 글 주고받기)."""
 
     session_id: int
     peer: bytes
     safety: tuple[str, ...]
     key_changed: bool
+
+
+@dataclass(frozen=True)
+class GotText:
+    """글 메시지를 받음."""
+
+    src: bytes
+    text: str
 
 
 @dataclass(frozen=True)
@@ -58,4 +66,4 @@ class Log:
     text: str
 
 
-Action = Union[Send, AskUser, AskTrust, Finished, Log]
+Action = Union[Send, AskUser, AskTrust, GotText, Finished, Log]

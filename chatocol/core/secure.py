@@ -10,7 +10,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass, replace
 
-from .actions import Action, AskTrust, AskUser, Finished, Log, Send
+from .actions import Action, AskTrust, AskUser, Finished, GotText, Log, Send
 from .crypto import Channel, CryptoError, Handshake, Identity, NonceReuse, respond, safety_lines
 from .discovery import hello_ack
 from .header import FLAG_ENCRYPTED, DiscardFrame, Header, MsgType, Reason, decode, encode
@@ -191,14 +191,19 @@ class _Session:
     resp_frame: bytes
     expires: float
     offered: bool = False  # 안쪽 Receiver에게 프레임을 넘긴 적이 있음
-    closing: bytes = b""  # "바쁨" 거절: 같은 OFFER가 다시 오면 이것만 다시 보낸다
+    closing: bytes = b""  # 끝난 세션의 마지막 답: 같은 OFFER/TEXT가 다시 오면 이것만 다시 보낸다
+    waiting_text: str = ""  # 처음 만난 상대의 글: 번호를 확인받을 때까지 보여 주지 않는다
 
 
 class SecureReceiver:
     """받는 쪽: 키 교환에 답하고, 세션마다 채널을 두고, 안쪽 Receiver와 주고받는다."""
 
-    def __init__(self, receiver: Receiver, identity: Identity, peers: PeerStore, name: str = "") -> None:
+    def __init__(
+        self, receiver: Receiver, identity: Identity, peers: PeerStore, name: str = "",
+        accepts_text: bool = False,
+    ) -> None:
         self.name = name  # 상대 찾기(HELLO)에 답할 때 알려 주는 이름
+        self.accepts_text = accepts_text  # 글을 화면에 보여 줄 수 있는가 (채팅 화면)
         self.inner = receiver
         self.identity = identity
         self.peers = peers
@@ -237,7 +242,9 @@ class SecureReceiver:
         except DiscardFrame as e:
             return [Log(f"[B] 버림: {e}")]
         if session.closing:
-            return [Send(src, session.closing)] if h.msg_type is MsgType.OFFER else []
+            return [Send(src, session.closing)] if h.msg_type in (MsgType.OFFER, MsgType.TEXT) else []
+        if h.msg_type is MsgType.TEXT and not session.offered:
+            return self._on_text(session, h.session_id, decode(plain)[1], now)
         if not session.offered and h.msg_type is not MsgType.OFFER:
             if h.msg_type is MsgType.CANCEL:
                 del self._sessions[h.session_id]
@@ -249,6 +256,11 @@ class SecureReceiver:
 
     def answer(self, session_id: int, accept: bool, now: float) -> list[Action]:
         session = self._sessions.get(session_id)
+        if session and session.waiting_text and not session.closing:
+            if not accept:
+                return [self._close(session, session_id, MsgType.REJECT, encode_reason(Reason.USER), now)]
+            self.peers.trust(session.src, session.peer_key)
+            return self._deliver(session, session_id, now)
         a = self.inner.active
         if accept and session and a and a.session_id == session_id:
             self.peers.trust(session.src, session.peer_key)  # 수락 = 번호도 확인함
@@ -268,7 +280,8 @@ class SecureReceiver:
         if session:  # 다시 온 KEY_INIT: 처음 만든 응답을 그대로
             same = session.src == src and session.init_body == body
             return [Send(src, session.resp_frame)] if same else []
-        if self.inner.active:
+        # 글은 파일을 받는 중에도 받을 수 있어야 한다 (파일 요청은 안에서 "바쁨"으로 거절됨)
+        if self.inner.active and not self.accepts_text:
             busy = encode(Header(MsgType.REJECT, session_id), encode_reason(Reason.BUSY))
             return [Send(src, busy)]
         resp_body, peer_key, channel = respond(self.identity, session_id, body)
@@ -284,6 +297,32 @@ class SecureReceiver:
             lines = safety_lines(self.identity.public, peer_key)
             out.append(Log("\n".join([f"[받기] {title}. 번호:", *(f"    {x}" for x in lines)])))
         return out
+
+    def _on_text(self, session: _Session, session_id: int, body: bytes, now: float) -> list[Action]:
+        if session.waiting_text:
+            return []  # 번호 확인을 기다리는 중에 다시 온 글
+        if not self.accepts_text:
+            return [self._close(session, session_id, MsgType.REJECT, encode_reason(Reason.OTHER), now)]
+        text = body.decode("utf-8", "replace")
+        if not text:
+            return []
+        session.waiting_text = text
+        known = self.peers.peer_key(session.src)
+        if known == session.peer_key:
+            return self._deliver(session, session_id, now)
+        session.expires = now + PENDING_TIME
+        lines = tuple(safety_lines(self.identity.public, session.peer_key))
+        return [AskTrust(session_id, session.src, lines, known is not None)]
+
+    def _deliver(self, session: _Session, session_id: int, now: float) -> list[Action]:
+        ack = self._close(session, session_id, MsgType.TEXT_ACK, b"", now)
+        return [GotText(session.src, session.waiting_text), ack]
+
+    def _close(self, session: _Session, session_id: int, t: MsgType, body: bytes, now: float) -> Send:
+        """마지막 답을 보내고, 잠시 동안은 같은 질문에 같은 답을 다시 보낸다."""
+        session.closing = session.channel.seal(Header(t, session_id), body)
+        session.expires = now + CLOSING_TIME
+        return Send(session.src, session.closing)
 
     def _outgoing(self, actions: list[Action], now: float) -> list[Action]:
         out: list[Action] = []
