@@ -7,6 +7,7 @@
   python -m chatocol list
   python -m chatocol recv --mac <내 MAC> [--dir received] [--once] [--yes]
   python -m chatocol send --mac <내 MAC> --to <상대 MAC> <파일>
+  python -m chatocol view [--mac <내 MAC>]      # 관찰창 (주고받는 프레임 보기)
 MAC은 02-00-00-00-00-0B, 02:00:00:00:00:0b 둘 다 된다.
 """
 from __future__ import annotations
@@ -35,6 +36,9 @@ def main(argv: list[str] | None = None) -> int:
     r.add_argument("--once", action="store_true", help="한 건 받으면 종료")
     r.add_argument("--yes", action="store_true", help="묻지 않고 자동 수락 (테스트용)")
 
+    v = sub.add_parser("view", help="관찰창: 주고받는 프레임 보기")
+    v.add_argument("--mac", help="이 PC 어댑터 MAC (생략하면 기본 어댑터)")
+
     args = p.parse_args(argv)
 
     from chatocol.storage.disk import DiskStore
@@ -46,6 +50,21 @@ def main(argv: list[str] | None = None) -> int:
         for mac, desc, real in list_adapters():
             print(f"{mac:17}  {'예' if real else '-':4}  {desc}")
         return 0
+
+    if args.cmd == "view":
+        from chatocol.storage.pcap import write_pcap
+        from chatocol.transport.capture import NpcapCapture
+        from chatocol.ui.viewer import run_viewer
+
+        try:
+            capture = NpcapCapture(args.mac)
+        except (RuntimeError, ValueError) as e:
+            print(f"[오류] {e}")
+            return 2
+        try:
+            return run_viewer(capture, write_pcap)
+        finally:
+            capture.close()
 
     try:
         to_mac = mac_bytes(args.to) if args.cmd == "send" else None
